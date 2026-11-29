@@ -38,7 +38,7 @@ def load_local_env() -> None:
             continue
         name, value = entry.split("=", 1)
         name = name.strip()
-        value = value.strip().strip("\\\"").strip("\'")
+        value = value.strip().strip('"').strip("'")
         if name and name not in os.environ:
             os.environ[name] = value
 
