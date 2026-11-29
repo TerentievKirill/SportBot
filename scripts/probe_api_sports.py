@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Small read-only API-Sports fixture availability probe.
 
-Usage:
-  API_SPORTS_KEY=... python scripts/probe_api_sports.py --date 2026-11-29
+Usage (Windows PowerShell or CMD):
+  Copy .env.example to .env, paste your API key, then run:
+  python scripts/probe_api_sports.py --date 2026-11-29
 
 No credentials or raw responses are written to disk.
 """
@@ -13,6 +14,7 @@ import json
 import os
 import sys
 from datetime import date
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -23,6 +25,22 @@ SPORTS = {
     "basketball": ("https://v1.basketball.api-sports.io", "/games"),
     "volleyball": ("https://v1.volleyball.api-sports.io", "/games"),
 }
+
+
+def load_local_env() -> None:
+    """Read simple KEY=value entries from project-root .env without dependencies."""
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.is_file():
+        return
+    for line in env_path.read_text(encoding="utf-8-sig").splitlines():
+        entry = line.strip()
+        if not entry or entry.startswith("#") or "=" not in entry:
+            continue
+        name, value = entry.split("=", 1)
+        name = name.strip()
+        value = value.strip().strip("\\\"").strip("\'")
+        if name and name not in os.environ:
+            os.environ[name] = value
 
 
 def probe(sport: str, day: str, api_key: str, timeout: int) -> dict:
@@ -69,6 +87,7 @@ def main() -> int:
     except ValueError:
         parser.error("--date must be in YYYY-MM-DD format")
 
+    load_local_env()
     key = os.environ.get("API_SPORTS_KEY")
     if not key:
         print("Missing API_SPORTS_KEY environment variable", file=sys.stderr)
