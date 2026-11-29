@@ -17,6 +17,7 @@ budget plus a per-sport throttle. Backfill is intentionally capped by that budge
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -80,6 +81,24 @@ def init_db(path: Path) -> sqlite3.Connection:
     CREATE INDEX IF NOT EXISTS idx_matches_sport_date ON matches(sport,date_utc);
     CREATE INDEX IF NOT EXISTS idx_matches_home ON matches(sport,home_id,date_utc);
     CREATE INDEX IF NOT EXISTS idx_matches_away ON matches(sport,away_id,date_utc);
+    CREATE TABLE IF NOT EXISTS match_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sport TEXT NOT NULL,
+        match_id INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL,
+        field TEXT NOT NULL,
+        old_value TEXT,
+        new_value TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_match_changes ON match_changes(sport,match_id,observed_at);
+    CREATE TABLE IF NOT EXISTS odds_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sport TEXT NOT NULL,
+        match_id INTEGER NOT NULL,
+        captured_at INTEGER NOT NULL,
+        content_hash TEXT NOT NULL,
+        payload TEXT NOT NULL
+    );
     """)
     return db
 
@@ -128,6 +147,32 @@ def save_matches(db: sqlite3.Connection, sport: str, items: list, targets: set[i
         info = match_info(sport, item, targets)
         if not info:
             continue
+        previous = db.execute(
+            "SELECT raw_json FROM matches WHERE sport=? AND id=?",
+            (sport,info["id"])).fetchone()
+        if previous:
+            old_item = json.loads(previous["raw_json"])
+            old_info = match_info(sport,old_item,targets) or {}
+            compare = ("date_utc","status","home_id","away_id","home_name","away_name",
+                       "league_id","season")
+            for field in compare:
+                if old_info.get(field) != info.get(field):
+                    db.execute("""INSERT INTO match_changes
+                        (sport,match_id,observed_at,field,old_value,new_value)
+                        VALUES(?,?,?,?,?,?)""",
+                        (sport,info["id"],now_ts(),field,
+                         json.dumps(old_info.get(field),ensure_ascii=False),
+                         json.dumps(info.get(field),ensure_ascii=False)))
+            score_key = "goals" if sport=="football" else "scores"
+            old_score = old_item.get(score_key)
+            new_score = item.get(score_key)
+            if old_score != new_score:
+                db.execute("""INSERT INTO match_changes
+                    (sport,match_id,observed_at,field,old_value,new_value)
+                    VALUES(?,?,?,?,?,?)""",
+                    (sport,info["id"],now_ts(),score_key,
+                     json.dumps(old_score,ensure_ascii=False,sort_keys=True),
+                     json.dumps(new_score,ensure_ascii=False,sort_keys=True)))
         db.execute("""
         INSERT INTO matches
         (sport,id,date_utc,league_id,league_name,season,home_id,away_id,
@@ -218,7 +263,7 @@ def schedule_ttl(day: date) -> int:
         return 86400*30
     if day == today:
         return 900
-    return 3600
+    return 172800 if (day-today).days>2 else 3600
 
 
 def collect_day(client: Client, db: sqlite3.Connection, sport: str, day: date,
@@ -283,6 +328,19 @@ def detail(client: Client, db: sqlite3.Connection, sport: str, event_id: int,
         if payload is not None:
             dump(folder/f"{name}.json",payload)
             collected.append(name)
+            if name=="odds" and not payload.get("errors") and payload.get("response"):
+                # Save distinct odds states, not duplicate polls. Historical sequence
+                # is observation-time, not necessarily bookmaker change-time.
+                body=json.dumps(payload.get("response"),ensure_ascii=False,sort_keys=True)
+                digest=hashlib.sha256(body.encode("utf-8")).hexdigest()
+                last=db.execute("""SELECT content_hash FROM odds_snapshots
+                    WHERE sport=? AND match_id=? ORDER BY id DESC LIMIT 1""",
+                    (sport,event_id)).fetchone()
+                if not last or last["content_hash"]!=digest:
+                    db.execute("""INSERT INTO odds_snapshots
+                        (sport,match_id,captured_at,content_hash,payload)
+                        VALUES(?,?,?,?,?)""",(sport,event_id,now_ts(),digest,body))
+                    db.commit()
     history = local_history(db,sport,home_id,away_id,info.get("date_utc"),event_id)
     dump(folder/"previous_matches.json",history)
     summary = {**info,"datasets":collected,
@@ -325,7 +383,7 @@ def local_history(db: sqlite3.Connection, sport: str, home_id: int | None,
 def main() -> int:
     p=argparse.ArgumentParser(description="API-Sports SQLite collector and match details")
     p.add_argument("--db",default=str(DB_DEFAULT))
-    p.add_argument("--max-requests",type=int,default=30)
+    p.add_argument("--max-requests",type=int,default=150)
     p.add_argument("--delay",type=float,default=7)
     p.add_argument("--timeout",type=int,default=20)
     p.add_argument("--refresh",action="store_true",help="Bypass unexpired cache")
@@ -334,6 +392,16 @@ def main() -> int:
     day_cmd=sub.add_parser("day",help="Cache all fixtures of a date, mark client leagues")
     day_cmd.add_argument("--date",default=date.today().isoformat())
     day_cmd.add_argument("--sports",nargs="+",choices=SPORTS_LIST,default=SPORTS_LIST)
+    sync_cmd=sub.add_parser("sync",help="Economical daily update: today and tomorrow, all sports")
+    sync_cmd.add_argument("--date",default=date.today().isoformat())
+    sync_cmd.add_argument("--days",type=int,default=2,help="Days ahead including start date; 2 uses ~8 calls")
+    sync_cmd.add_argument("--sports",nargs="+",choices=SPORTS_LIST,default=SPORTS_LIST)
+    month_cmd=sub.add_parser("month",help="One-time monthly calendar preload for every sport")
+    month_cmd.add_argument("--month",required=True,help="YYYY-MM")
+    month_cmd.add_argument("--sports",nargs="+",choices=SPORTS_LIST,default=SPORTS_LIST)
+    changes_cmd=sub.add_parser("changes",help="Show observed schedule/result changes")
+    changes_cmd.add_argument("--sport",choices=SPORTS_LIST)
+    changes_cmd.add_argument("--limit",type=int,default=30)
     detail_cmd=sub.add_parser("detail",help="Download details and export a match")
     detail_cmd.add_argument("--sport",required=True,choices=SPORTS_LIST)
     detail_cmd.add_argument("--id",type=int,required=True)
@@ -346,8 +414,8 @@ def main() -> int:
     bf.add_argument("--from-date",required=True)
     bf.add_argument("--to-date",required=True)
     args=p.parse_args()
-    if not 0<=args.max_requests<=100 or args.delay<0:
-        p.error("Use --max-requests 0..100 and --delay >= 0")
+    if not 0<=args.max_requests<=500 or args.delay<0:
+        p.error("Use --max-requests 0..500 and --delay >= 0")
     load_local_env()
     key=os.environ.get("API_SPORTS_KEY")
     if not key and args.command!="history":
@@ -361,6 +429,33 @@ def main() -> int:
             day=date.fromisoformat(args.date)
             for sport in args.sports:
                 collect_day(client,db,sport,day,targets)
+        elif args.command=="sync":
+            start=date.fromisoformat(args.date)
+            if not 1<=args.days<=7:
+                p.error("--days must be 1..7")
+            for offset in range(args.days):
+                day=start+timedelta(days=offset)
+                for sport in args.sports:
+                    collect_day(client,db,sport,day,targets)
+        elif args.command=="month":
+            try:
+                year,month=(int(x) for x in args.month.split("-"))
+                start=date(year,month,1)
+                end=(date(year+1,1,1) if month==12 else date(year,month+1,1))-timedelta(days=1)
+            except (ValueError,TypeError):
+                p.error("--month must be YYYY-MM")
+            for day_num in range(1,end.day+1):
+                day=start+timedelta(days=day_num-1)
+                for sport in args.sports:
+                    collect_day(client,db,sport,day,targets)
+        elif args.command=="changes":
+            if args.sport:
+                rows=db.execute("""SELECT * FROM match_changes WHERE sport=?
+                    ORDER BY observed_at DESC,id DESC LIMIT ?""",(args.sport,args.limit)).fetchall()
+            else:
+                rows=db.execute("""SELECT * FROM match_changes
+                    ORDER BY observed_at DESC,id DESC LIMIT ?""",(args.limit,)).fetchall()
+            print(json.dumps([dict(r) for r in rows],ensure_ascii=False,indent=2))
         elif args.command=="backfill":
             start=date.fromisoformat(args.from_date)
             end=date.fromisoformat(args.to_date)
