@@ -4,7 +4,7 @@ Initial shortlist (2026-11-29). This is **not** a verified coverage matrix: we s
 
 | Provider | Sports | Candidate data | Trial / entry price | Main question | Status |
 |---|---|---|---|---|---|
-| [API-Sports](https://api-sports.io/) | Football, hockey, basketball, volleyball | Fixtures, results, standings; detailed statistics vary by sport/league | Free: 100 requests/day **per API**; Pro: football $19/mo, other three $15/mo each | Which requested leagues have lineups, player-level stats and historical fixtures? | **Probe first** |
+| [API-Sports](https://api-sports.io/) | Football, hockey, basketball, volleyball | Fixtures, results, standings; detailed statistics vary by sport/league | Free: 100 requests/day **per API**; Pro: football $19/mo, other three $15/mo each | Which requested leagues have lineups, player-level stats and historical fixtures? | **Probe first**; developer account for research → customer's own account before production |
 | [API-Tennis](https://api-tennis.com/) | Tennis (ATP/WTA, doubles) | Fixtures, players, H2H, rankings, odds | 14-day trial; Starter $40/mo | Can we join singles/doubles participation reliably by player ID? | To probe |
 | [The Odds API](https://the-odds-api.com/) | Multiple sports | Pre-match odds, bookmakers, markets, historical snapshots (paid) | Free: 500 credits/mo; paid from $30/mo | Exact requested competitions, period markets and bookmaker coverage? | To probe |
 | [Sportmonks](https://www.sportmonks.com/football-api/) | Football | Fixtures, xG, lineups, injuries, statistics, odds | Published plans from €29/mo | Is its football depth materially better than API-Sports for our leagues? | Compare |
@@ -13,6 +13,13 @@ Initial shortlist (2026-11-29). This is **not** a verified coverage matrix: we s
 | [Flashscore](https://www.flashscore.com/) | All five | Useful manual comparison of scores, standings, match statistics | Consumer website, not a licensed developer feed | Which data fields are actually needed? | **Manual benchmark only** |
 
 Flashscore/Livesport terms restrict automated scraping and aggregation without permission. Do not build an automated extractor against the consumer site.
+
+## API account ownership
+
+- **Research / development:** use Kirill's own API-Sports account and free quota for experiments.
+- **Before production release:** the customer registers their own API-Sports account, selects and pays for any required plan, and supplies the production key through a secure channel.
+- Do not reuse the developer's API key for the released bot. Never commit API keys to this public repository.
+- Apply the same ownership rule to other paid API/AI providers selected later.
 
 ## Data quality checklist
 
