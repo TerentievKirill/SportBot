@@ -395,18 +395,6 @@
       },
       {
         "country": "World",
-        "name": "Challenger Cup",
-        "api_sports_id": 218,
-        "status": "candidate"
-      },
-      {
-        "country": "World",
-        "name": "Challenger Cup Women",
-        "api_sports_id": 219,
-        "status": "candidate"
-      },
-      {
-        "country": "World",
         "name": "World League (legacy, if applicable)",
         "api_sports_id": null,
         "status": "unresolved"
@@ -428,6 +416,18 @@
         "name": "European Championships Women",
         "api_sports_id": 245,
         "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "CEV Challenge Cup Men",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Europe",
+        "name": "CEV Challenge Cup Women",
+        "api_sports_id": null,
+        "status": "unresolved"
       }
     ],
     "basketball": [
@@ -586,6 +586,18 @@
         "name": "Continental championships",
         "api_sports_id": null,
         "status": "unresolved"
+      },
+      {
+        "country": "Spain",
+        "name": "Top league Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Russia",
+        "name": "Top league Men (besides VTB)",
+        "api_sports_id": null,
+        "status": "unresolved"
       }
     ],
     "tennis": [
@@ -638,5 +650,10 @@
         "status": "unresolved"
       }
     ]
-  }
+  },
+  "notes": [
+    "All non-null IDs were observed in the developer's API-Sports /leagues output; they are candidates, not yet verified against the client's exact scope and seasons.",
+    "The tennis provider is not API-Sports; tennis IDs must be mapped separately.",
+    "CEV Challenge Cup is distinct from the FIVB Challenger Cup."
+  ]
 }
