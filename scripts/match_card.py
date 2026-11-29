@@ -124,6 +124,59 @@ def summarize_odds(payload: dict | None) -> dict | None:
     }
 
 
+
+def sportapi_detail(db: sqlite3.Connection, match_id: int, home_id: str | None,
+                    away_id: str | None, league_id: str | None) -> dict:
+    """Read previously fetched SportAPI.ai details; never make network calls."""
+    table=db.execute("""SELECT name FROM sqlite_master
+        WHERE type='table' AND name='sportapi_detail_cache'""").fetchone()
+    if not table:
+        return {}
+    endpoints={"fixture":f"/fixtures/{match_id}"}
+    if home_id:
+        endpoints["home_team"]=f"/teams/{home_id}"
+        endpoints["home_squad"]=f"/teams/{home_id}/squad"
+    if away_id:
+        endpoints["away_team"]=f"/teams/{away_id}"
+        endpoints["away_squad"]=f"/teams/{away_id}/squad"
+    if league_id:
+        endpoints["standings"]=f"/standings/{league_id}"
+    found={}
+    for label,endpoint in endpoints.items():
+        row=db.execute("SELECT payload,fetched_at FROM sportapi_detail_cache WHERE endpoint=?",
+                       (endpoint,)).fetchone()
+        if row:
+            found[label]={"data":json.loads(row["payload"]),
+                          "fetched_at":row["fetched_at"]}
+    return found
+
+
+def sportapi_last4(team_response: dict | None, before: str | None) -> list[dict]:
+    """Completed fixtures only; unrecognized statuses are deliberately excluded."""
+    if not isinstance(team_response,dict):
+        return []
+    candidates=team_response.get("matches")
+    if not isinstance(candidates,list):
+        return []
+    finished={"FT","AET","PEN","Finished","finished","completed","Complete"}
+    result=[]
+    for item in candidates:
+        if not isinstance(item,dict):
+            continue
+        status=item.get("status")
+        if isinstance(status,dict):
+            status=status.get("short") or status.get("name")
+        if status not in finished:
+            continue
+        kickoff=item.get("date") or item.get("date_utc") or item.get("start_time")
+        if before and kickoff and str(kickoff)>=before:
+            continue
+        result.append(item)
+    result.sort(key=lambda x:str(x.get("date") or x.get("date_utc") or
+                                 x.get("start_time") or ""),reverse=True)
+    return result[:4]
+
+
 def card(db: sqlite3.Connection,sport: str,match_id: int) -> dict:
     row=db.execute("SELECT * FROM matches WHERE sport=? AND id=?",(sport,match_id)).fetchone()
     if not row:
@@ -258,6 +311,34 @@ def main() -> int:
                     "quality_notes":["Provider-specific ID is not an API-Sports fixture ID.",
                                      "Provider-to-provider match mapping is not yet verified."],
                 }
+                if args.source=="sportapi" and args.sport=="football":
+                    detail=sportapi_detail(db,args.id,row["home_source_id"],
+                                           row["away_source_id"],row["league_source_id"])
+                    home=(detail.get("home_team") or {}).get("data")
+                    away=(detail.get("away_team") or {}).get("data")
+                    result["sportapi_details"]=detail
+                    result["home_last4"]=sportapi_last4(home,row["date_utc"])
+                    result["away_last4"]=sportapi_last4(away,row["date_utc"])
+                    result["availability"]={
+                        "fixture_detail":"fixture" in detail,
+                        "home_team":"home_team" in detail,
+                        "away_team":"away_team" in detail,
+                        "standings":"standings" in detail,
+                        "home_squad":"home_squad" in detail,
+                        "away_squad":"away_squad" in detail,
+                        "home_last4_complete":len(result["home_last4"])==4,
+                        "away_last4_complete":len(result["away_last4"])==4,
+                        "injuries":False,"odds":False,
+                    }
+                    result["missing_data"]=["api_sports_match_id","detailed_statistics"]+[
+                        name for name,available in result["availability"].items() if not available
+                    ]
+                    result["quality_notes"].extend([
+                        "Team matches are only those returned by the SportAPI team endpoint.",
+                        "An empty last4 list can mean different provider status format or incomplete coverage.",
+                        "Team squad shows registered players, not confirmed match lineup or fitness.",
+                        "SportAPI odds and injury status have not been verified for this fixture.",
+                    ])
             else:
                 result=card(db,args.sport,args.id)
             out=Path(args.output_dir)/f"{args.source}_{args.sport}_{args.id}.json"
