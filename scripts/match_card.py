@@ -177,6 +177,35 @@ def sportapi_last4(team_response: dict | None, before: str | None) -> list[dict]
     return result[:4]
 
 
+
+def attach_sportapi_history_stats(db: sqlite3.Connection, matches: list[dict]) -> int:
+    """Add cached per-fixture statistics to prior matches; return available count."""
+    present=0
+    for match in matches:
+        match_id=match.get("id")
+        if match_id is None:
+            continue
+        table=db.execute("""SELECT name FROM sqlite_master
+            WHERE type='table' AND name='sportapi_detail_cache'""").fetchone()
+        if not table:
+            break
+        row=db.execute("SELECT payload,fetched_at FROM sportapi_detail_cache WHERE endpoint=?",
+                       (f"/fixtures/{match_id}/stats",)).fetchone()
+        if not row:
+            match["statistics_available"]=False
+            continue
+        payload=json.loads(row["payload"])
+        match["statistics_available"]=bool(payload.get("success",True))
+        match["statistics"]=payload.get("data",payload.get("stats"))
+        if match["statistics"] is None:
+            # Some SportAPI responses wrap the fixture/team stats under another key.
+            match["statistics"]={k:v for k,v in payload.items() if k!="success"}
+        match["statistics_fetched_at"]=row["fetched_at"]
+        if match["statistics_available"] and match["statistics"]:
+            present+=1
+    return present
+
+
 def card(db: sqlite3.Connection,sport: str,match_id: int) -> dict:
     row=db.execute("SELECT * FROM matches WHERE sport=? AND id=?",(sport,match_id)).fetchone()
     if not row:
@@ -319,7 +348,14 @@ def main() -> int:
                     result["sportapi_details"]=detail
                     result["home_last4"]=sportapi_last4(home,row["date_utc"])
                     result["away_last4"]=sportapi_last4(away,row["date_utc"])
+                    home_stats=attach_sportapi_history_stats(db,result["home_last4"])
+                    away_stats=attach_sportapi_history_stats(db,result["away_last4"])
+                    result["historical_statistics_count"]={
+                        "home":home_stats,"away":away_stats
+                    }
                     result["availability"]={
+                        "home_last4_statistics":home_stats==len(result["home_last4"])==4,
+                        "away_last4_statistics":away_stats==len(result["away_last4"])==4,
                         "fixture_detail":"fixture" in detail,
                         "home_team":"home_team" in detail,
                         "away_team":"away_team" in detail,
