@@ -216,8 +216,11 @@ def main() -> int:
             matches=[dict(r) for r in rows if team_matches(r["home_name"] or "",args.team)
                      or team_matches(r["away_name"] or "",args.team)]
             current=datetime.now(timezone.utc).isoformat()
-            matches.sort(key=lambda x:(x["date_utc"] or "")<current)
-            matches=matches[:max(0,args.limit)]
+            upcoming=sorted((x for x in matches if (x["date_utc"] or "")>=current),
+                            key=lambda x:x["date_utc"] or "")
+            past=sorted((x for x in matches if (x["date_utc"] or "")<current),
+                        key=lambda x:x["date_utc"] or "",reverse=True)
+            matches=(upcoming+past)[:max(0,args.limit)]
             print(json_text(matches))
             print(f"Found {len(matches)} matches. Card: python scripts/match_card.py card --sport <sport> --id <id>")
         else:
