@@ -198,7 +198,7 @@ def main() -> int:
     s.add_argument("--limit",type=int,default=20)
     k=sub.add_parser("card",help="Build full offline JSON card")
     k.add_argument("--sport",required=True,choices=["football","hockey","basketball","volleyball"])
-    k.add_argument("--source",choices=["api-sports","sportapi"],default="api-sports")
+    k.add_argument("--source",choices=["api-sports","sportapi","sportsevents24"],default="api-sports")
     k.add_argument("--id",type=int,required=True)
     k.add_argument("--output-dir",default=str(ROOT/"outputs"/"cards"))
     args=p.parse_args()
@@ -221,7 +221,7 @@ def main() -> int:
             available=db.execute("""SELECT name FROM sqlite_master
                 WHERE type='table' AND name='external_matches'""").fetchone()
             if available:
-                external_sql="""SELECT sport,source_id AS id,date_utc,league_name,
+                external_sql="""SELECT source,sport,source_id AS id,date_utc,league_name,
                     home_name,away_name,status FROM external_matches
                     WHERE source='sportapi'"""
                 external_params=[]
@@ -230,7 +230,7 @@ def main() -> int:
                     external_params.append(args.sport)
                 for row in db.execute(external_sql,external_params):
                     if team_matches(row["home_name"] or "",args.team) or team_matches(row["away_name"] or "",args.team):
-                        matches.append({**dict(row),"source":"sportapi","target":None})
+                        matches.append({**dict(row),"target":None})
             current=datetime.now(timezone.utc).isoformat()
             upcoming=sorted((x for x in matches if (x["date_utc"] or "")>=current),
                             key=lambda x:x["date_utc"] or "")
@@ -240,14 +240,14 @@ def main() -> int:
             print(json_text(matches))
             print(f"Found {len(matches)} matches. Card: python scripts/match_card.py card --source <source> --sport <sport> --id <id>")
         else:
-            if args.source=="sportapi":
+            if args.source in ("sportapi","sportsevents24"):
                 row=db.execute("""SELECT * FROM external_matches
-                    WHERE source='sportapi' AND sport=? AND source_id=?""",
-                    (args.sport,str(args.id))).fetchone()
+                    WHERE source=? AND sport=? AND source_id=?""",
+                    (args.source,args.sport,str(args.id))).fetchone()
                 if not row:
-                    raise ValueError(f"SportAPI fixture {args.sport}/{args.id} not found")
+                    raise ValueError(f"{args.source} fixture {args.sport}/{args.id} not found")
                 result={
-                    "source":"sportapi","sport":args.sport,"match_id":args.id,
+                    "source":args.source,"sport":args.sport,"match_id":args.id,
                     "league":row["league_name"],"kickoff_utc":row["date_utc"],
                     "status":row["status"],
                     "teams":{"home":{"id":row["home_source_id"],"name":row["home_name"]},
@@ -255,7 +255,7 @@ def main() -> int:
                     "score":{"home":row["home_score"],"away":row["away_score"]},
                     "raw_schedule":json.loads(row["raw_json"]),
                     "missing_data":["api_sports_match_id","detailed_statistics","injuries","odds"],
-                    "quality_notes":["SportAPI ID is not an API-Sports fixture ID.",
+                    "quality_notes":["Provider-specific ID is not an API-Sports fixture ID.",
                                      "Provider-to-provider match mapping is not yet verified."],
                 }
             else:
