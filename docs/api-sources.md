@@ -5,7 +5,7 @@ Initial shortlist (2026-11-29). This is **not** a verified coverage matrix: we s
 | Provider | Sports | Candidate data | Trial / entry price | Main question | Status |
 |---|---|---|---|---|---|
 | [API-Sports](https://api-sports.io/) | Football, hockey, basketball, volleyball | Fixtures, results, standings; detailed statistics vary by sport/league | Free: 100 requests/day **per API**; Pro: football $19/mo, other three $15/mo each | Which requested leagues have lineups, player-level stats and historical fixtures? | **Probe first**; developer account for research → customer's own account before production |
-| [SportAPI.ai](https://sportapi.ai/docs) | Football, basketball, hockey | Calendars beyond API-Sports free three-day window; results and statistics | Free key: 1,000 requests/day, 7,000/month from Dec 2026 | Real coverage and date horizon for client's leagues; reconcile IDs with API-Sports | **Integration added**; developer key for research → customer key before release |\n| [API-Tennis](https://api-tennis.com/) | Tennis (ATP/WTA, doubles) | Fixtures, players, H2H, rankings, odds | 14-day trial; Starter $40/mo | Can we join singles/doubles participation reliably by player ID? | To probe |
+| [SportAPI.ai](https://sportapi.ai/docs) | Football, basketball, hockey | Calendars beyond API-Sports free three-day window; results and statistics | Free key: 1,000 requests/day, 7,000/month from Dec 2026 | Real coverage and date horizon for client's leagues; reconcile IDs with API-Sports | **Integration added**; developer key for research → customer key before release |\n| [SportsEvents24](https://sportsevents24.com/api) | Football, hockey, basketball, volleyball | Future fixtures up to 30 days, tournament catalog | Free beta: 100 requests/day/IP and 5,000 returned records/month/IP | Country/sport scoped pages; team IDs absent; UTC time confidence varies | **Importer added**; evaluate coverage and record quota |\n| [API-Tennis](https://api-tennis.com/) | Tennis (ATP/WTA, doubles) | Fixtures, players, H2H, rankings, odds | 14-day trial; Starter $40/mo | Can we join singles/doubles participation reliably by player ID? | To probe |
 | [The Odds API](https://the-odds-api.com/) | Multiple sports | Pre-match odds, bookmakers, markets, historical snapshots (paid) | Free: 500 credits/mo; paid from $30/mo | Exact requested competitions, period markets and bookmaker coverage? | To probe |
 | [Sportmonks](https://www.sportmonks.com/football-api/) | Football | Fixtures, xG, lineups, injuries, statistics, odds | Published plans from €29/mo | Is its football depth materially better than API-Sports for our leagues? | Compare |
 | [Sportradar](https://developer.sportradar.com/) | Multiple sports, including tennis/hockey | Deep professional data feeds | Trials; production licensing varies | What is available in a trial and at what production price? | Optional |
@@ -50,3 +50,15 @@ Do not equate “league listed” with “full statistics available.” Report u
 - [Sportradar Marketplace](https://marketplace.sportradar.com/products/categories/sports-api?domain=media-tech)
 - [Stats Perform pricing FAQ](https://www.statsperform.com/faqs/stats-perform-faqs-pricing-licensing/)
 - [Livesport terms](https://www.livesport.eu/terms-of-use/en)
+
+## Multi-provider fixture and ID registry
+
+- `scripts/collect_sportapi.py` downloads future football/basketball/hockey calendars using `SPORTAPI_KEY` from `.env`.
+- `scripts/collect_sportsevents24.py` downloads selected country/sport or tournament calendars without a key; it respects pagination and local cache.
+- Both sources store their own event IDs in `external_matches`, **never** in the API-Sports `matches` table.
+- `scripts/reconcile_ids.py sync` builds `id_registry` for match, team and league source IDs. The `canonical_id` starts provider-specific.
+- `scripts/reconcile_ids.py suggest --sport football` creates pending match candidates by teams/time; no automatic merging.
+- `scripts/reconcile_ids.py link ...` requires explicit confirmation before two source IDs share a canonical ID.
+- `scripts/reconcile_ids.py export` writes `outputs/id_mapping.csv` locally (ignored by git).
+- SportsEvents24's public event response has tournament IDs and match IDs, **but no team IDs**. Do not fabricate such IDs.
+
