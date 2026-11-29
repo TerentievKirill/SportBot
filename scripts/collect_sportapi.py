@@ -69,6 +69,11 @@ def open_database(path: Path) -> sqlite3.Connection:
       fetched_at INTEGER NOT NULL, raw_json TEXT NOT NULL,
       PRIMARY KEY(source,sport,date)
     );
+    CREATE TABLE IF NOT EXISTS sportapi_detail_cache (
+      endpoint TEXT PRIMARY KEY,
+      fetched_at INTEGER NOT NULL,
+      payload TEXT NOT NULL
+    );
     """)
     return db
 
@@ -154,6 +159,91 @@ def import_response(db: sqlite3.Connection, sport: str, day: date, payload: dict
     return count
 
 
+
+def fetch_detail(db: sqlite3.Connection, key: str, endpoint: str,
+                 timeout: int, refresh: bool) -> tuple[dict | None, bool]:
+    row=db.execute("""SELECT payload FROM sportapi_detail_cache WHERE endpoint=?""",
+                   (endpoint,)).fetchone()
+    if row and not refresh:
+        print(f"  CACHE {endpoint}")
+        return json.loads(row["payload"]),False
+    req=Request(BASE+endpoint,headers={
+        "X-Api-Key":key,"Accept":"application/json",
+        "User-Agent":"SportBotResearch/0.3",
+    })
+    print(f"  API {endpoint}",flush=True)
+    try:
+        with urlopen(req,timeout=timeout) as response:
+            payload=json.load(response)
+        if payload.get("success") is False:
+            print(f"  API ERROR: {str(payload.get('error') or payload.get('message'))[:250]}")
+            return payload,True
+        db.execute("""INSERT INTO sportapi_detail_cache(endpoint,fetched_at,payload)
+            VALUES(?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
+            fetched_at=excluded.fetched_at,payload=excluded.payload""",
+            (endpoint,int(time.time()),json.dumps(payload,ensure_ascii=False)))
+        db.commit()
+        return payload,True
+    except HTTPError as exc:
+        print(f"  HTTP ERROR {exc.code}: {exc.reason}")
+        return None,True
+    except (URLError,OSError,ValueError) as exc:
+        print(f"  ERROR: {exc}")
+        return None,True
+
+
+def inspect_match(db: sqlite3.Connection, key: str, args: argparse.Namespace) -> int:
+    # A specific provider fixture ID must already exist in the local calendar.
+    row=db.execute("""SELECT * FROM external_matches WHERE source='sportapi'
+        AND sport=? AND source_id=?""",(args.sport,str(args.id))).fetchone()
+    if not row:
+        print("Match ID absent from local SportAPI calendar; import its date first.")
+        return 1
+    if args.sport!="football":
+        print("Deep inspection currently implemented for football. Other sports: calendar only.")
+        return 1
+    home_id,away_id=row["home_source_id"],row["away_source_id"]
+    league_id=row["league_source_id"]
+    endpoints=[("fixture",f"/fixtures/{args.id}")]
+    if home_id:
+        endpoints.append(("home_team",f"/teams/{home_id}"))
+    if away_id:
+        endpoints.append(("away_team",f"/teams/{away_id}"))
+    if league_id:
+        endpoints.append(("standings",f"/standings/{league_id}"))
+    if args.extended:
+        if home_id:
+            endpoints.append(("home_squad",f"/teams/{home_id}/squad"))
+        if away_id:
+            endpoints.append(("away_squad",f"/teams/{away_id}/squad"))
+    output=ROOT/"outputs"/"matches"/f"sportapi_football_{args.id}"
+    output.mkdir(parents=True,exist_ok=True)
+    datasets={}
+    calls=0
+    for name,endpoint in endpoints:
+        data,used=fetch_detail(db,key,endpoint,args.timeout,args.refresh)
+        calls+=int(used)
+        if data is None:
+            datasets[name]={"status":"failed"}
+            continue
+        (output/f"{name}.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),
+                                            encoding="utf-8")
+        datasets[name]={"status":"ok" if data.get("success",True) else "api_error",
+                        "keys":list(data)}
+    result={
+        "source":"sportapi","sport":"football","id":args.id,
+        "match":f"{row['home_name']} - {row['away_name']}",
+        "kickoff_utc":row["date_utc"],"requests_used":calls,
+        "datasets":datasets,
+        "note":"Team matches and table must be validated for completeness and freshness; "
+               "squad membership does not prove match availability or injuries.",
+    }
+    (output/"summary.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),
+                                       encoding="utf-8")
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+    print(f"Exported to: {output}")
+    return 0
+
 def main() -> int:
     p=argparse.ArgumentParser(description="SportAPI.ai future calendar collection")
     p.add_argument("--db",default=str(DB))
@@ -168,11 +258,18 @@ def main() -> int:
     for command in (day,month):
         command.add_argument("--sports",nargs="+",choices=SPORTS,default=SPORTS)
         command.add_argument("--refresh",action="store_true",help="Ignore cached date")
+    detailed=commands.add_parser("detail",help="Deep inspect a cached football fixture")
+    detailed.add_argument("--sport",choices=SPORTS,required=True)
+    detailed.add_argument("--id",type=int,required=True)
+    detailed.add_argument("--extended",action="store_true",help="Also fetch team squads")
+    detailed.add_argument("--refresh",action="store_true",help="Ignore detailed cache")
     args=p.parse_args()
     if args.max_requests<0 or args.delay<0:
         p.error("--max-requests and --delay must not be negative")
     if args.action=="day":
         dates=[date.fromisoformat(args.date)]
+    elif args.action=="detail":
+        dates=[]
     else:
         try:
             first=date.fromisoformat(args.month+"-01")
@@ -186,6 +283,11 @@ def main() -> int:
         print("SPORTAPI_KEY missing from .env (see .env.example)",file=sys.stderr)
         return 2
     db=open_database(Path(args.db))
+    if args.action=="detail":
+        try:
+            return inspect_match(db,key,args)
+        finally:
+            db.close()
     used=0
     failed=False
     stop=False
