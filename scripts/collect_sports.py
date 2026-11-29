@@ -201,6 +201,7 @@ class Client:
         self.used = 0
         self.last: dict[str,float] = {}
         self.blocked: set[str] = set()
+        self.date_access_denied = False
         self.limits: dict[str,dict] = {}
 
     def get(self, sport: str, endpoint: str, params: dict,
@@ -239,6 +240,10 @@ class Client:
                 }
             if payload.get("errors"):
                 print(f"  API ERROR: {payload['errors']}")
+                plan_error=str((payload.get("errors") or {}).get("plan",""))
+                if "do not have access to this date" in plan_error.lower():
+                    self.date_access_denied=True
+                    print("  STOP: Free-plan calendar date window exceeded; no further dates will be queried.")
                 return payload
             self.db.execute("""INSERT INTO api_cache(sport,endpoint,params,fetched_at,expires_at,payload)
                 VALUES(?,?,?,?,?,?)
@@ -434,8 +439,12 @@ def main() -> int:
             if not 1<=args.days<=7:
                 p.error("--days must be 1..7")
             for offset in range(args.days):
+                if client.date_access_denied:
+                    break
                 day=start+timedelta(days=offset)
                 for sport in args.sports:
+                    if client.date_access_denied:
+                        break
                     endpoint=SPORTS[sport][1]
                     params=json.dumps({"date":day.isoformat()},sort_keys=True,separators=(",",":"))
                     cached=db.execute("""SELECT fetched_at FROM api_cache
@@ -453,8 +462,12 @@ def main() -> int:
             except (ValueError,TypeError):
                 p.error("--month must be YYYY-MM")
             for day_num in range(1,end.day+1):
+                if client.date_access_denied:
+                    break
                 day=start+timedelta(days=day_num-1)
                 for sport in args.sports:
+                    if client.date_access_denied:
+                        break
                     collect_day(client,db,sport,day,targets)
         elif args.command=="changes":
             if args.sport:
@@ -470,7 +483,7 @@ def main() -> int:
             if start>end or (end-start).days>366:
                 p.error("Invalid backfill date range (max 367 days)")
             current=start
-            while current<=end:
+            while current<=end and not client.date_access_denied:
                 collect_day(client,db,args.sport,current,targets)
                 current+=timedelta(days=1)
         elif args.command=="detail":
