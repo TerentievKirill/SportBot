@@ -198,6 +198,7 @@ def main() -> int:
     s.add_argument("--limit",type=int,default=20)
     k=sub.add_parser("card",help="Build full offline JSON card")
     k.add_argument("--sport",required=True,choices=["football","hockey","basketball","volleyball"])
+    k.add_argument("--source",choices=["api-sports","sportapi"],default="api-sports")
     k.add_argument("--id",type=int,required=True)
     k.add_argument("--output-dir",default=str(ROOT/"outputs"/"cards"))
     args=p.parse_args()
@@ -213,8 +214,23 @@ def main() -> int:
                 sql+=" AND target=1"
             sql+=" ORDER BY date_utc DESC"
             rows=db.execute(sql,params).fetchall()
-            matches=[dict(r) for r in rows if team_matches(r["home_name"] or "",args.team)
+            matches=[{**dict(r),"source":"api-sports"} for r in rows
+                     if team_matches(r["home_name"] or "",args.team)
                      or team_matches(r["away_name"] or "",args.team)]
+            # SportAPI keeps provider-specific IDs in another table.
+            available=db.execute("""SELECT name FROM sqlite_master
+                WHERE type='table' AND name='external_matches'""").fetchone()
+            if available:
+                external_sql="""SELECT sport,source_id AS id,date_utc,league_name,
+                    home_name,away_name,status FROM external_matches
+                    WHERE source='sportapi'"""
+                external_params=[]
+                if args.sport:
+                    external_sql+=" AND sport=?"
+                    external_params.append(args.sport)
+                for row in db.execute(external_sql,external_params):
+                    if team_matches(row["home_name"] or "",args.team) or team_matches(row["away_name"] or "",args.team):
+                        matches.append({**dict(row),"source":"sportapi","target":None})
             current=datetime.now(timezone.utc).isoformat()
             upcoming=sorted((x for x in matches if (x["date_utc"] or "")>=current),
                             key=lambda x:x["date_utc"] or "")
@@ -222,15 +238,35 @@ def main() -> int:
                         key=lambda x:x["date_utc"] or "",reverse=True)
             matches=(upcoming+past)[:max(0,args.limit)]
             print(json_text(matches))
-            print(f"Found {len(matches)} matches. Card: python scripts/match_card.py card --sport <sport> --id <id>")
+            print(f"Found {len(matches)} matches. Card: python scripts/match_card.py card --source <source> --sport <sport> --id <id>")
         else:
-            result=card(db,args.sport,args.id)
-            out=Path(args.output_dir)/f"{args.sport}_{args.id}.json"
+            if args.source=="sportapi":
+                row=db.execute("""SELECT * FROM external_matches
+                    WHERE source='sportapi' AND sport=? AND source_id=?""",
+                    (args.sport,str(args.id))).fetchone()
+                if not row:
+                    raise ValueError(f"SportAPI fixture {args.sport}/{args.id} not found")
+                result={
+                    "source":"sportapi","sport":args.sport,"match_id":args.id,
+                    "league":row["league_name"],"kickoff_utc":row["date_utc"],
+                    "status":row["status"],
+                    "teams":{"home":{"id":row["home_source_id"],"name":row["home_name"]},
+                             "away":{"id":row["away_source_id"],"name":row["away_name"]}},
+                    "score":{"home":row["home_score"],"away":row["away_score"]},
+                    "raw_schedule":json.loads(row["raw_json"]),
+                    "missing_data":["api_sports_match_id","detailed_statistics","injuries","odds"],
+                    "quality_notes":["SportAPI ID is not an API-Sports fixture ID.",
+                                     "Provider-to-provider match mapping is not yet verified."],
+                }
+            else:
+                result=card(db,args.sport,args.id)
+            out=Path(args.output_dir)/f"{args.source}_{args.sport}_{args.id}.json"
             dump_dir=out.parent
             dump_dir.mkdir(parents=True,exist_ok=True)
             out.write_text(json_text(result),encoding="utf-8")
             concise={k:result[k] for k in ("sport","match_id","league","kickoff_utc",
-                                          "status","teams","score","availability","missing_data")}
+                                          "status","teams","score","availability","missing_data")
+                     if k in result}
             print(json_text(concise))
             print(f"Full card exported to: {out}")
         db.close()
