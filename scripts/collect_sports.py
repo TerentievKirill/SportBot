@@ -436,6 +436,14 @@ def main() -> int:
             for offset in range(args.days):
                 day=start+timedelta(days=offset)
                 for sport in args.sports:
+                    endpoint=SPORTS[sport][1]
+                    params=json.dumps({"date":day.isoformat()},sort_keys=True,separators=(",",":"))
+                    cached=db.execute("""SELECT fetched_at FROM api_cache
+                        WHERE sport=? AND endpoint=? AND params=?""",
+                        (sport,endpoint,params)).fetchone()
+                    if cached and not args.refresh and datetime.fromtimestamp(cached["fetched_at"]).date()==date.today():
+                        print(f"  DAILY CACHE {sport} {day}: already refreshed today")
+                        continue
                     collect_day(client,db,sport,day,targets)
         elif args.command=="month":
             try:
