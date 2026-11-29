@@ -244,6 +244,95 @@ def inspect_match(db: sqlite3.Connection, key: str, args: argparse.Namespace) ->
     print(f"Exported to: {output}")
     return 0
 
+
+def collect_history(db: sqlite3.Connection, key: str, args: argparse.Namespace) -> int:
+    """Fetch stats for the latest finished fixtures of both teams, with deduplication."""
+    row=db.execute("""SELECT * FROM external_matches
+        WHERE source='sportapi' AND sport=? AND source_id=?""",
+        (args.sport,str(args.id))).fetchone()
+    if not row:
+        print("Fixture is not in local SportAPI calendar; import its date first.")
+        return 1
+    if args.sport!="football":
+        print("Historical match statistics are currently supported for football only.")
+        return 1
+
+    selected=[]
+    provenance={}
+    for side,team_id in (("home",row["home_source_id"]),
+                         ("away",row["away_source_id"])):
+        if not team_id:
+            print(f"  {side}: no team ID in calendar")
+            continue
+        endpoint=f"/teams/{team_id}"
+        cached=db.execute("SELECT payload FROM sportapi_detail_cache WHERE endpoint=?",
+                          (endpoint,)).fetchone()
+        if not cached:
+            print(f"  {side}: no cached team matches; run 'detail' first")
+            return 1
+        data=json.loads(cached["payload"])
+        matches=data.get("matches") or []
+        if not isinstance(matches,list):
+            print(f"  {side}: unexpected matches data")
+            return 1
+        finished=[]
+        for match in matches:
+            if not isinstance(match,dict) or match.get("status") not in ("FT","AET","PEN"):
+                continue
+            match_id=match.get("id")
+            match_date=match.get("date") or match.get("kickoff_utc") or match.get("datetime")
+            if match_id is None or not match_date:
+                continue
+            # Date-only values are comparable to the ISO calendar date prefix.
+            if str(match_date)[:10]>=str(row["date_utc"])[:10]:
+                continue
+            finished.append(match)
+        finished.sort(key=lambda m:str(m.get("date") or m.get("kickoff_utc")
+                                       or m.get("datetime") or ""),reverse=True)
+        selected_for_team=finished[:args.last]
+        print(f"  {side} ({row['home_name'] if side=='home' else row['away_name']}): "
+              f"{len(selected_for_team)}/{args.last} completed matches")
+        for match in selected_for_team:
+            match_id=str(match["id"])
+            if match_id not in provenance:
+                selected.append(match_id)
+            provenance.setdefault(match_id,[]).append(side)
+
+    if args.one:
+        selected=selected[:1]
+    if not selected:
+        print("No qualifying finished matches found in cached team lists.")
+        return 1
+    output=ROOT/"outputs"/"matches"/f"sportapi_football_{args.id}"/"history"
+    output.mkdir(parents=True,exist_ok=True)
+    summary={"source":"sportapi","target_fixture_id":args.id,
+             "latest_per_team":args.last,"candidate_match_ids":selected,
+             "matches":[],"api_requests":0}
+    for fixture_id in selected:
+        endpoint=f"/fixtures/{fixture_id}/stats"
+        existing=db.execute("SELECT 1 FROM sportapi_detail_cache WHERE endpoint=?",
+                            (endpoint,)).fetchone()
+        if summary["api_requests"]>=args.max_requests and (args.refresh or not existing):
+            print(f"  SKIP {endpoint}: request budget exhausted")
+            summary["matches"].append({"id":fixture_id,"status":"budget_exceeded"})
+            continue
+        data,used=fetch_detail(db,key,endpoint,args.timeout,args.refresh)
+        summary["api_requests"]+=int(used)
+        status="unavailable"
+        if data is not None:
+            (output/f"{fixture_id}_stats.json").write_text(
+                json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            status="ok" if data.get("success",True) else "api_error"
+        summary["matches"].append({"id":fixture_id,"team_sides":provenance[fixture_id],
+                                   "status":status,"keys":list(data) if data else []})
+        if args.delay and used:
+            time.sleep(args.delay)
+    (output/"summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2),
+                                       encoding="utf-8")
+    print(json.dumps(summary,ensure_ascii=False,indent=2))
+    print(f"Exported to: {output}")
+    return 0 if all(item["status"]=="ok" for item in summary["matches"]) else 1
+
 def main() -> int:
     p=argparse.ArgumentParser(description="SportAPI.ai future calendar collection")
     p.add_argument("--db",default=str(DB))
@@ -263,12 +352,21 @@ def main() -> int:
     detailed.add_argument("--id",type=int,required=True)
     detailed.add_argument("--extended",action="store_true",help="Also fetch team squads")
     detailed.add_argument("--refresh",action="store_true",help="Ignore detailed cache")
+    history=commands.add_parser("history",help="Fetch finished-match statistics for both teams")
+    history.add_argument("--sport",choices=SPORTS,required=True)
+    history.add_argument("--id",type=int,required=True)
+    history.add_argument("--last",type=int,default=4,help="Completed matches per team")
+    history.add_argument("--one",action="store_true",help="Probe only first match")
+    history.add_argument("--refresh",action="store_true",help="Ignore cached stats")
+
     args=p.parse_args()
     if args.max_requests<0 or args.delay<0:
         p.error("--max-requests and --delay must not be negative")
+    if args.action=="history" and args.last<1:
+        p.error("--last must be positive")
     if args.action=="day":
         dates=[date.fromisoformat(args.date)]
-    elif args.action=="detail":
+    elif args.action in ("detail","history"):
         dates=[]
     else:
         try:
@@ -283,9 +381,11 @@ def main() -> int:
         print("SPORTAPI_KEY missing from .env (see .env.example)",file=sys.stderr)
         return 2
     db=open_database(Path(args.db))
-    if args.action=="detail":
+    if args.action in ("detail","history"):
         try:
-            return inspect_match(db,key,args)
+            if args.action=="detail":
+                return inspect_match(db,key,args)
+            return collect_history(db,key,args)
         finally:
             db.close()
     used=0
