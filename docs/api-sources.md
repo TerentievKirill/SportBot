@@ -35,11 +35,11 @@ Do not equate “league listed” with “full statistics available.” Report u
 
 ## First experiments
 
-1. Run the four-sport API-Sports fixture probe in `scripts/probe_api_sports.py` with a test API key and a chosen match date.
-2. Pick one event from each response; inspect its statistics and lineup endpoints according to each sport's API docs.
-3. Compare five sample reports manually against Flashscore.
-4. Separately probe tennis and odds once test keys are issued.
-5. Save a small **sanitized** coverage table here; keep raw responses and API credentials out of git.
+1. Run `python scripts/discover_leagues.py --sport all` to get one `/leagues` catalog per sport. Results are cached locally: repeating the command spends **zero** API calls unless `--refresh` is used. Review candidates manually; these are not confirmed league IDs.\n2. Run the four-sport API-Sports fixture probe in `scripts/probe_api_sports.py` with a test API key and a chosen match date.
+3. Pick one event from each response; inspect its statistics and lineup endpoints according to each sport's API docs.
+4. Compare five sample reports manually against Flashscore.
+5. Separately probe tennis and odds once test keys are issued.
+6. Save a small **sanitized** coverage table here; keep raw responses and API credentials out of git.
 
 ### Sources
 
