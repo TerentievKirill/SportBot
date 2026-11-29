@@ -1,0 +1,642 @@
+{
+  "version": 1,
+  "source": "Client competition scope, 2026-11-29; league IDs matched against API-Sports catalog and require coverage verification",
+  "rules": {
+    "exclude_friendly": true,
+    "exclude_charity": true,
+    "football_men_only": true,
+    "hockey_men_only": true,
+    "tennis_singles_only": true,
+    "tennis_doubles_and_mixed_for_fatigue_only": true
+  },
+  "sports": {
+    "football": [
+      {
+        "country": "England",
+        "name": "Premier League",
+        "api_sports_id": 39,
+        "status": "candidate"
+      },
+      {
+        "country": "England",
+        "name": "Championship",
+        "api_sports_id": 40,
+        "status": "candidate"
+      },
+      {
+        "country": "England",
+        "name": "League One",
+        "api_sports_id": 41,
+        "status": "candidate"
+      },
+      {
+        "country": "Germany",
+        "name": "Bundesliga",
+        "api_sports_id": 78,
+        "status": "candidate"
+      },
+      {
+        "country": "Germany",
+        "name": "2. Bundesliga",
+        "api_sports_id": 79,
+        "status": "candidate"
+      },
+      {
+        "country": "Spain",
+        "name": "La Liga",
+        "api_sports_id": 140,
+        "status": "candidate"
+      },
+      {
+        "country": "Spain",
+        "name": "Segunda División",
+        "api_sports_id": 141,
+        "status": "candidate"
+      },
+      {
+        "country": "Italy",
+        "name": "Serie A",
+        "api_sports_id": 135,
+        "status": "candidate"
+      },
+      {
+        "country": "Italy",
+        "name": "Serie B",
+        "api_sports_id": 136,
+        "status": "candidate"
+      },
+      {
+        "country": "Netherlands",
+        "name": "Eredivisie",
+        "api_sports_id": 88,
+        "status": "candidate"
+      },
+      {
+        "country": "France",
+        "name": "Ligue 1",
+        "api_sports_id": 61,
+        "status": "candidate"
+      },
+      {
+        "country": "France",
+        "name": "Ligue 2",
+        "api_sports_id": 62,
+        "status": "candidate"
+      },
+      {
+        "country": "Portugal",
+        "name": "Primeira Liga",
+        "api_sports_id": 94,
+        "status": "candidate"
+      },
+      {
+        "country": "Turkey",
+        "name": "Süper Lig",
+        "api_sports_id": 203,
+        "status": "candidate"
+      },
+      {
+        "country": "Saudi-Arabia",
+        "name": "Pro League",
+        "api_sports_id": 307,
+        "status": "candidate"
+      },
+      {
+        "country": "Russia",
+        "name": "Premier League",
+        "api_sports_id": 235,
+        "status": "candidate"
+      },
+      {
+        "country": "Switzerland",
+        "name": "Super League",
+        "api_sports_id": 207,
+        "status": "candidate"
+      },
+      {
+        "country": "USA",
+        "name": "Major League Soccer",
+        "api_sports_id": 253,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "UEFA Champions League",
+        "api_sports_id": 2,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "UEFA Europa League",
+        "api_sports_id": 3,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "UEFA Europa Conference League",
+        "api_sports_id": 848,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "UEFA Nations League",
+        "api_sports_id": 5,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Cup",
+        "api_sports_id": 1,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Euro Championship",
+        "api_sports_id": 4,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Asian Cup",
+        "api_sports_id": 7,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Africa Cup of Nations",
+        "api_sports_id": 6,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Copa America",
+        "api_sports_id": 9,
+        "status": "candidate"
+      }
+    ],
+    "hockey": [
+      {
+        "country": "USA",
+        "name": "NHL",
+        "api_sports_id": 57,
+        "status": "candidate"
+      },
+      {
+        "country": "USA",
+        "name": "AHL",
+        "api_sports_id": 58,
+        "status": "candidate"
+      },
+      {
+        "country": "Russia",
+        "name": "KHL",
+        "api_sports_id": 35,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Championship",
+        "api_sports_id": 111,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Olympic Games",
+        "api_sports_id": 131,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Continental championships",
+        "api_sports_id": null,
+        "status": "unresolved"
+      }
+    ],
+    "volleyball": [
+      {
+        "country": "Russia",
+        "name": "Superliga Men",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Russia",
+        "name": "Superliga Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Poland",
+        "name": "PlusLiga",
+        "api_sports_id": 113,
+        "status": "candidate"
+      },
+      {
+        "country": "Poland",
+        "name": "TAURON Liga Women",
+        "api_sports_id": 120,
+        "status": "candidate"
+      },
+      {
+        "country": "Germany",
+        "name": "1. Bundesliga",
+        "api_sports_id": 66,
+        "status": "candidate"
+      },
+      {
+        "country": "Germany",
+        "name": "1. Bundesliga Women",
+        "api_sports_id": 67,
+        "status": "candidate"
+      },
+      {
+        "country": "Turkey",
+        "name": "Efeler Ligi",
+        "api_sports_id": 172,
+        "status": "candidate"
+      },
+      {
+        "country": "Turkey",
+        "name": "Sultanlar Ligi Women",
+        "api_sports_id": 174,
+        "status": "candidate"
+      },
+      {
+        "country": "Brazil",
+        "name": "SuperLiga",
+        "api_sports_id": 25,
+        "status": "candidate"
+      },
+      {
+        "country": "Brazil",
+        "name": "Superliga Women",
+        "api_sports_id": 24,
+        "status": "candidate"
+      },
+      {
+        "country": "Argentina",
+        "name": "LVA",
+        "api_sports_id": 4,
+        "status": "candidate"
+      },
+      {
+        "country": "Argentina",
+        "name": "Top league Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Japan",
+        "name": "SV.League",
+        "api_sports_id": 252,
+        "status": "candidate"
+      },
+      {
+        "country": "Japan",
+        "name": "SV.League Women",
+        "api_sports_id": 253,
+        "status": "candidate"
+      },
+      {
+        "country": "South Korea",
+        "name": "V-League Men",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "South Korea",
+        "name": "V-League Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "France",
+        "name": "Ligue A",
+        "api_sports_id": 63,
+        "status": "candidate"
+      },
+      {
+        "country": "France",
+        "name": "Ligue A Women",
+        "api_sports_id": 65,
+        "status": "candidate"
+      },
+      {
+        "country": "Spain",
+        "name": "SuperLiga",
+        "api_sports_id": 155,
+        "status": "candidate"
+      },
+      {
+        "country": "Spain",
+        "name": "Superliga Women",
+        "api_sports_id": 156,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Nations League",
+        "api_sports_id": 183,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Nations League Women",
+        "api_sports_id": 184,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Championship",
+        "api_sports_id": 185,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Championship Women",
+        "api_sports_id": 186,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Olympic Games",
+        "api_sports_id": 189,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Olympic Games Women",
+        "api_sports_id": 190,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Champions League",
+        "api_sports_id": 248,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Champions League Women",
+        "api_sports_id": 251,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "CEV Cup",
+        "api_sports_id": 255,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "CEV Cup Women",
+        "api_sports_id": 256,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Challenger Cup",
+        "api_sports_id": 218,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Challenger Cup Women",
+        "api_sports_id": 219,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World League (legacy, if applicable)",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "World",
+        "name": "Continental championships beyond Europe",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Europe",
+        "name": "European Championships",
+        "api_sports_id": 244,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "European Championships Women",
+        "api_sports_id": 245,
+        "status": "candidate"
+      }
+    ],
+    "basketball": [
+      {
+        "country": "USA",
+        "name": "NBA",
+        "api_sports_id": 12,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Euroleague",
+        "api_sports_id": 120,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Euroleague Women",
+        "api_sports_id": 359,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Eurocup",
+        "api_sports_id": 194,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "EuroCup Women",
+        "api_sports_id": 360,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "Champions League",
+        "api_sports_id": 202,
+        "status": "candidate"
+      },
+      {
+        "country": "Russia",
+        "name": "VTB United League",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Spain",
+        "name": "ACB",
+        "api_sports_id": 117,
+        "status": "candidate"
+      },
+      {
+        "country": "Italy",
+        "name": "Lega A",
+        "api_sports_id": 52,
+        "status": "candidate"
+      },
+      {
+        "country": "Italy",
+        "name": "Serie A1 Women",
+        "api_sports_id": 53,
+        "status": "candidate"
+      },
+      {
+        "country": "Russia",
+        "name": "Top league Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Turkey",
+        "name": "Super Ligi",
+        "api_sports_id": 104,
+        "status": "candidate"
+      },
+      {
+        "country": "Turkey",
+        "name": "Top league Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "France",
+        "name": "Top league Men",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "France",
+        "name": "Top league Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Australia",
+        "name": "NBL",
+        "api_sports_id": 1,
+        "status": "candidate"
+      },
+      {
+        "country": "Australia",
+        "name": "NBL W",
+        "api_sports_id": 3,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Cup",
+        "api_sports_id": 281,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "World Cup Women",
+        "api_sports_id": 284,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Olympic Games",
+        "api_sports_id": 192,
+        "status": "candidate"
+      },
+      {
+        "country": "World",
+        "name": "Olympic Games Women",
+        "api_sports_id": 193,
+        "status": "candidate"
+      },
+      {
+        "country": "Europe",
+        "name": "EuroBasket",
+        "api_sports_id": 197,
+        "status": "candidate"
+      },
+      {
+        "country": "Africa",
+        "name": "AfroBasket",
+        "api_sports_id": 324,
+        "status": "candidate"
+      },
+      {
+        "country": "Africa",
+        "name": "AfroBasket Women",
+        "api_sports_id": 325,
+        "status": "candidate"
+      },
+      {
+        "country": "Asia",
+        "name": "Continental championships",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Americas",
+        "name": "Continental championships",
+        "api_sports_id": null,
+        "status": "unresolved"
+      }
+    ],
+    "tennis": [
+      {
+        "country": "ATP",
+        "name": "ATP Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "WTA",
+        "name": "WTA Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Grand Slam",
+        "name": "Australian Open Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Grand Slam",
+        "name": "Roland Garros Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Grand Slam",
+        "name": "Wimbledon Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Grand Slam",
+        "name": "US Open Singles",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Olympics",
+        "name": "Singles Men",
+        "api_sports_id": null,
+        "status": "unresolved"
+      },
+      {
+        "country": "Olympics",
+        "name": "Singles Women",
+        "api_sports_id": null,
+        "status": "unresolved"
+      }
+    ]
+  }
+}
