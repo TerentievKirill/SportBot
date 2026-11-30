@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Discover and inspect sports news WITHOUT AI.
 
-GDELT provides candidate URLs; original publishers provide article evidence.
+Publisher RSS is the default discovery mechanism; GDELT is optional.
 A GDELT 'seendate' is NOT proof of the publication date.
 
 PowerShell:
@@ -162,7 +162,7 @@ def inspect_article(candidate: dict, domains: list[str], timeout: int,
         # An RSS feed hosted by the publisher is a legitimate publication-date
         # source even when the HTML omits publication metadata.
         rss_date = normalize_date(candidate.get("rss_published_at"))
-        if not result["publication_date"] and rss_date and candidate.get("discovery") == "BBC RSS":
+        if not result["publication_date"] and rss_date and candidate.get("discovery") == "publisher_rss":
             result["publication_date"] = rss_date
             result["publication_date_source"] = "publisher_rss"
         result["date_conflict"] = bool(
@@ -177,6 +177,9 @@ def inspect_article(candidate: dict, domains: list[str], timeout: int,
         paragraphs = list(dict.fromkeys(parser.paragraphs))
         result["text"] = "\n".join(paragraphs)[:15_000]
         result["paragraph_count"] = len(paragraphs)
+        words = " ".join([result.get("page_title") or "", result["text"]]).lower()
+        result["news_topics"] = [topic for topic in TOPICS if topic in words]
+        result["possibly_relevant"] = bool(result["news_topics"])
         result["full_text_available"] = len(result["text"]) >= 600
         result["download_status"] = "ok" if result["full_text_available"] else "short_or_blocked"
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
@@ -218,28 +221,57 @@ def search_gdelt(team: str, domains: list[str], since: str,
 
 
 RSS_FEEDS = [
-    "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",
-    "https://feeds.bbci.co.uk/sport/football/rss.xml",
+    ("BBC Premier League", "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",
+     ["bbc.com", "bbc.co.uk"]),
+    ("BBC Football", "https://feeds.bbci.co.uk/sport/football/rss.xml",
+     ["bbc.com", "bbc.co.uk"]),
+    ("Sky Sports Football", "https://www.skysports.com/rss/11095",
+     ["skysports.com"]),
+    ("ESPN Football", "https://www.espn.com/espn/rss/soccer/news",
+     ["espn.com"]),
+    ("Guardian Football", "https://www.theguardian.com/football/rss",
+     ["theguardian.com"]),
 ]
+
+TEAM_SLUGS = {
+    "Manchester United": "manchester-united",
+    "Manchester City": "manchester-city",
+    "Nottingham Forest": "nottingham-forest",
+    "Newcastle United": "newcastle-united",
+    "Tottenham": "tottenham-hotspur",
+    "Brighton": "brighton-and-hove-albion",
+    "Wolves": "wolverhampton-wanderers",
+}
 
 
 def search_rss(teams: list[str], since: str, until: str,
                timeout: int) -> list[dict]:
-    """Direct RSS from a publisher: no search provider or API key."""
+    """Read publisher RSS. A club-specific BBC feed is preferred."""
     results: list[dict] = []
     seen: set[str] = set()
-    for feed in RSS_FEEDS:
+    feeds = list(RSS_FEEDS)
+    for team in teams:
+        slug = TEAM_SLUGS.get(team) or re.sub(
+            r"[^a-z0-9]+", "-", team.casefold()).strip("-")
+        feeds.insert(0, (
+            "BBC team: " + team,
+            "https://feeds.bbci.co.uk/sport/football/teams/" + slug + "/rss.xml",
+            ["bbc.co.uk", "bbc.com"],
+        ))
+    for label, feed, domains in feeds:
         try:
             payload, _, _ = request(feed, timeout)
             root = ET.fromstring(payload)
         except (urllib.error.HTTPError, urllib.error.URLError,
                 ET.ParseError, OSError, TimeoutError) as exc:
-            print("  RSS unavailable: " + str(exc)[:180], flush=True)
+            print("  RSS " + label + " unavailable: " + str(exc)[:180], flush=True)
             continue
+        count = 0
         for item in root.findall(".//item"):
             title = item.findtext("title") or ""
-            summary = html.unescape(re.sub(r"<[^>]*>", " ", item.findtext("description") or ""))
-            url = item.findtext("link") or ""
+            summary = html.unescape(re.sub(r"<[^>]*>", " ",
+                                      item.findtext("description") or ""))
+            url = (item.findtext("link") or "").strip()
             published = item.findtext("pubDate") or ""
             try:
                 day = parsedate_to_datetime(published).date().isoformat()
@@ -247,22 +279,31 @@ def search_rss(teams: list[str], since: str, until: str,
                 day = None
             if day and not since <= day <= until:
                 continue
-            if not allowed_domain(url, ["bbc.com", "bbc.co.uk"]):
+            if not allowed_domain(url, domains):
                 continue
             for team in teams:
-                if re.search(r"\b" + re.escape(team) + r"\b",
-                             title + " " + summary, flags=re.IGNORECASE):
-                    fingerprint = team + "|" + url
-                    if fingerprint in seen:
-                        continue
-                    seen.add(fingerprint)
-                    results.append({
-                        "team": team, "title": title, "url": url,
-                        "indexed_at": None, "rss_published_at": day,
-                        "source_domain": "bbc.co.uk", "language": "English",
-                        "source_type": "press", "discovery": "BBC RSS",
-                    })
+                own_feed = label == "BBC team: " + team
+                mentioned = re.search(r"\b" + re.escape(team) + r"\b",
+                                      title + " " + summary,
+                                      flags=re.IGNORECASE)
+                if not own_feed and not mentioned:
+                    continue
+                fingerprint = team + "|" + url.split("?", 1)[0].rstrip("/")
+                if fingerprint in seen:
+                    continue
+                seen.add(fingerprint)
+                count += 1
+                results.append({
+                    "team": team, "title": title, "url": url,
+                    "indexed_at": None, "rss_published_at": day,
+                    "source_domain": urllib.parse.urlparse(url).hostname,
+                    "language": "English", "source_type": "press",
+                    "discovery": "publisher_rss", "feed": label,
+                    "matched_by": "publisher_team_feed" if own_feed else "title_or_summary",
+                })
+        print("  RSS " + label + ": " + str(count) + " relevant items", flush=True)
     return results
+
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Source-checked news discovery; no AI/API keys")
@@ -275,6 +316,8 @@ def main() -> int:
     p.add_argument("--search-limit", type=int, default=60,
                    help="GDELT candidates per search")
     p.add_argument("--timeout", type=int, default=15)
+    p.add_argument("--gdelt", action="store_true",
+                   help="Also query GDELT (can return HTTP 429); off by default")
     p.add_argument("--output-dir", default=str(ROOT / "outputs" / "news"))
     args = p.parse_args()
     try:
@@ -286,6 +329,7 @@ def main() -> int:
         output: dict = {"period": {"from": since, "to": until},
                         "source": "GDELT discovery + direct publisher pages",
                         "teams": {}, "no_ai_used": True}
+        rss_candidates = search_rss(args.teams, since, until, args.timeout)
         gdelt_rate_limited = False
         for team in args.teams:
             official = OFFICIAL.get(team, [])
@@ -294,9 +338,9 @@ def main() -> int:
             domains = official + PRESS + ["bbc.co.uk"]
             # Separate requests keep official publications from being crowded out
             # by media articles. At most two GDELT requests per team.
-            candidates: list[dict] = []
+            candidates: list[dict] = [item for item in rss_candidates if item["team"] == team]
             for group_name, group in (("official", official), ("press", PRESS)):
-                if gdelt_rate_limited:
+                if not args.gdelt or gdelt_rate_limited:
                     break
                 if not group:
                     continue
@@ -313,9 +357,6 @@ def main() -> int:
                     if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
                         gdelt_rate_limited = True
                         print("  GDELT rate-limited: stopping all GDELT requests.", flush=True)
-            if not candidates:
-                print("  Trying publisher RSS for " + team, flush=True)
-                candidates.extend(search_rss([team], since, until, args.timeout))
             distinct: list[dict] = []
             urls: set[str] = set()
             for item in candidates:
@@ -338,6 +379,7 @@ def main() -> int:
                 "inspected": len(articles),
                 "pages_with_text": sum(x["full_text_available"] for x in articles),
                 "pages_with_publication_date": sum(x["date_confirmed"] for x in articles),
+                "possibly_relevant_articles": sum(x.get("possibly_relevant", False) for x in articles),
                 "dated_in_period": sum(x.get("in_requested_period") is True for x in articles),
                 "download_outcomes": dict(Counter(x["download_status"] for x in articles)),
                 "articles": articles,
