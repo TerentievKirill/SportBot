@@ -1,0 +1,140 @@
+"""Offline tests for quota-safe schedule gaps and cross-provider ID matching."""
+from __future__ import annotations
+
+import sqlite3
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from catalog_db import import_fixture, init_catalog
+from collect_sportsapi_app import gap_entities, parse_fixture, reconcile_fixture
+
+
+class SportsApiAppTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        init_catalog(self.db)
+        self.now = datetime.now(timezone.utc)
+
+    def tearDown(self):
+        self.db.close()
+
+    def fixture(self, *, provider, sport, external_id, time_delta,
+                home_id, home, away_id, away):
+        return import_fixture(
+            self.db, provider=provider, sport=sport, fixture_id=external_id,
+            kickoff=(self.now + time_delta).isoformat(), status="Scheduled",
+            league_id=1, league_name="Demo League",
+            home_id=home_id, home_name=home, away_id=away_id, away_name=away,
+        )
+
+    def test_sportsapi_fixture_field_mapping(self):
+        item = {
+            "id": 123, "startTime": "2026-12-05T12:30:00Z",
+            "status": {"type": "notstarted"},
+            "league": {"id": 77, "name": "ATP"}, "home": {"id": 3, "name": "Sinner"},
+            "away": {"id": 4, "name": "Alcaraz"},
+        }
+        parsed = parse_fixture("tennis", item)
+        self.assertEqual(parsed["kickoff"], "2026-12-05T12:30:00Z")
+        self.assertEqual(parsed["home_id"], 3)
+        self.assertEqual(parsed["away_name"], "Alcaraz")
+        self.assertEqual(parsed["status"], "notstarted")
+
+    def test_gap_queue_includes_only_missing_teams_and_tennis_players(self):
+        self.fixture(
+            provider="api-sports", sport="volleyball", external_id=1,
+            time_delta=timedelta(days=-1), home_id=1, home="Team A",
+            away_id=2, away="Team B",
+        )
+        self.fixture(
+            provider="sportapi", sport="football", external_id=2,
+            time_delta=timedelta(days=2), home_id=1, home="Chelsea",
+            away_id=2, away="Liverpool",
+        )
+        self.fixture(
+            provider="sportsapi_app", sport="tennis", external_id=3,
+            time_delta=timedelta(days=-1), home_id=3, home="Sinner",
+            away_id=4, away="Alcaraz",
+        )
+        candidates = gap_entities(
+            self.db, self.now, self.now + timedelta(days=14),
+            ["football", "volleyball", "tennis"], None, None, None,
+        )
+        names = {(r["kind"], r["sport"], r["name"]) for r in candidates}
+        self.assertIn(("team", "volleyball", "Team A"), names)
+        self.assertIn(("player", "tennis", "Sinner"), names)
+        self.assertNotIn(("team", "football", "Chelsea"), names)
+
+    def test_verifies_and_merges_existing_match_and_team_ids(self):
+        prior = self.fixture(
+            provider="sportapi", sport="football", external_id=11,
+            time_delta=timedelta(days=1), home_id=1, home="Chelsea",
+            away_id=2, away="Liverpool",
+        )
+        added = self.fixture(
+            provider="sportsapi_app", sport="football", external_id=99,
+            time_delta=timedelta(days=1, minutes=1),
+            home_id=100, home="Chelsea", away_id=200, away="Liverpool",
+        )
+        self.assertTrue(reconcile_fixture(self.db, added, "football"))
+        ids = [
+            row[0] for row in self.db.execute(
+                "SELECT match_id FROM match_external_ids "
+                "WHERE provider IN ('sportapi','sportsapi_app') ORDER BY provider"
+            )
+        ]
+        self.assertEqual(ids, [prior, prior])
+        team_ids = [
+            row[0] for row in self.db.execute(
+                "SELECT team_id FROM team_external_ids WHERE sport='football' "
+                "AND external_id IN ('1','100') ORDER BY external_id"
+            )
+        ]
+        self.assertEqual(len(set(team_ids)), 1)
+
+    def test_verifies_and_merges_tennis_player_ids(self):
+        prior = self.fixture(
+            provider="sportapi", sport="tennis", external_id=41,
+            time_delta=timedelta(days=1), home_id=1, home="Sinner",
+            away_id=2, away="Alcaraz",
+        )
+        added = self.fixture(
+            provider="sportsapi_app", sport="tennis", external_id=49,
+            time_delta=timedelta(days=1, minutes=1),
+            home_id=101, home="Sinner", away_id=102, away="Alcaraz",
+        )
+        self.assertTrue(reconcile_fixture(self.db, added, "tennis"))
+        matches = self.db.execute(
+            "SELECT DISTINCT match_id FROM match_external_ids WHERE sport='tennis'"
+        ).fetchall()
+        self.assertEqual([row[0] for row in matches], [prior])
+        ids = self.db.execute(
+            "SELECT DISTINCT player_id FROM player_external_ids "
+            "WHERE sport='tennis' AND external_id IN ('1','101')"
+        ).fetchall()
+        self.assertEqual(len(ids), 1)
+
+    def test_no_false_merge_when_kickoff_differs(self):
+        self.fixture(
+            provider="sportapi", sport="football", external_id=111,
+            time_delta=timedelta(days=1), home_id=1, home="Chelsea",
+            away_id=2, away="Liverpool",
+        )
+        new_id = self.fixture(
+            provider="sportsapi_app", sport="football", external_id=199,
+            time_delta=timedelta(days=1, hours=3), home_id=101, home="Chelsea",
+            away_id=102, away="Liverpool",
+        )
+        self.assertFalse(reconcile_fixture(self.db, new_id, "football"))
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM canonical_matches").fetchone()[0], 2
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
