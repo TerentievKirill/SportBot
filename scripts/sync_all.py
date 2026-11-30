@@ -2,7 +2,7 @@
 """One controlled multi-source research sweep: 7-day schedule + 14-day news.
 
 Defaults cover all currently supported sports and the client's main countries.
-Does not claim tennis schedule coverage: there is no connected tennis API yet.
+Tennis discovery and on-demand gap filling use collect_sportsapi_app.py separately.
 Use --dry-run to see exact requests before spending quota.
 """
 from __future__ import annotations
@@ -80,8 +80,8 @@ def main() -> int:
     p.add_argument("--days",type=int,default=7)
     p.add_argument("--news-days",type=int,default=14)
     p.add_argument("--news-pages",type=int,default=80)
-    p.add_argument("--se24-limit",type=int,default=31,
-                   help="SportsEvents24 requests, max 31 countries/sport combinations")
+    p.add_argument("--se24-limit",type=int,default=0,
+                   help="SportsEvents24 requests (default 0: observed free monthly row quota exhausted)")
     p.add_argument("--se24-delay",type=float,default=7.5,
                    help="Seconds between SportsEvents24 requests (limit: 10/min/IP)")
     p.add_argument("--skip-se24",action="store_true")
@@ -97,7 +97,7 @@ def main() -> int:
     print("Date range: "+str(start)+" through "+str(start+timedelta(days=args.days-1)))
     print("News lookback: "+str(args.news_days)+" days")
     print("Total subprocess steps: "+str(len(steps)))
-    print("Known gap: tennis schedule has no connected provider.")
+    print("Tennis: use collect_sportsapi_app.py seed/gaps separately; not part of this sweep.")
     results=[]
     stop_se24=False
     last_se24_started=None
