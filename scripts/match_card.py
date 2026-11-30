@@ -106,7 +106,7 @@ def main() -> int:
     search_cmd.add_argument("--sport")
     search_cmd.add_argument("--limit",type=int,default=30)
     card_cmd=sub.add_parser("card")
-    card_cmd.add_argument("--source",choices=["canonical","sportapi","api-sports","sportsevents24"],
+    card_cmd.add_argument("--source",choices=["canonical","sportapi","sportsapi_app","api-sports","sportsevents24"],
                           default="sportapi")
     card_cmd.add_argument("--sport",required=True)
     card_cmd.add_argument("--id",required=True)
