@@ -1,15 +1,20 @@
 """Offline tests for quota-safe schedule gaps and cross-provider ID matching."""
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
+import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from catalog_db import import_fixture, init_catalog
+import collect_sportsapi_app as source
 from collect_sportsapi_app import gap_entities, parse_fixture, reconcile_fixture
 
 
@@ -168,6 +173,73 @@ class SportsApiAppTests(unittest.TestCase):
         self.assertEqual(
             self.db.execute("SELECT COUNT(*) FROM canonical_matches").fetchone()[0], 2
         )
+
+    def test_bulk_summary_backfill_imports_multiple_sports_and_records_coverage(self):
+        class FakeApi:
+            budget=4
+            used=0
+            remaining=95
+            blocked=False
+
+            def get(self, sport, endpoint, params, ttl_hours):
+                self.used += 1
+                self.remaining -= 1
+                self_endpoint = endpoint
+                assert self_endpoint == "/fixtures/summary"
+                start = params["date"] + "T12:00:00Z"
+                return {"data": [{
+                    "id": 1000 + self.used,
+                    "startTime": start,
+                    "status": "notstarted",
+                    "league": {"id": 50, "name": "Demo League"},
+                    "home": {"id": 1000 + self.used, "name": f"Home {self.used}"},
+                    "away": {"id": 2000 + self.used, "name": f"Away {self.used}"},
+                }], "meta": {"hasNextPage": False, "complete": True}}
+
+        args=SimpleNamespace(
+            from_date=date.today().isoformat(),days=2,
+            sports=["tennis","volleyball"],max_pages_per_day=3,
+            max_requests=4,reserve_requests=0,dry_run=False,
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            source,"ROOT",Path(directory)
+        ):
+            api=FakeApi()
+            source.run_backfill(self.db,api,args)
+            self.assertEqual(api.used,4)
+            report=json.loads((Path(directory)/"outputs"/
+                    "sportsapi_backfill_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(report["coverage"]),4)
+        self.assertTrue(all(row["complete"] for row in report["coverage"]))
+        self.assertEqual(report["net_new_canonical_matches"],4)
+        self.assertEqual(self.db.execute(
+            "SELECT COUNT(*) FROM player_external_ids WHERE sport='tennis'"
+        ).fetchone()[0],4)
+
+    def test_backfill_reports_incomplete_pagination(self):
+        class PartialApi:
+            used=0
+            budget=1
+            remaining=95
+            blocked=False
+
+            def get(self, sport, endpoint, params, ttl_hours):
+                self.used+=1
+                return {"data": [], "meta": {"hasNextPage": True,
+                                               "complete": True}}
+
+        args=SimpleNamespace(
+            from_date=date.today().isoformat(),days=1,sports=["football"],
+            max_pages_per_day=3,max_requests=1,reserve_requests=0,dry_run=False,
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            source,"ROOT",Path(directory)
+        ):
+            source.run_backfill(self.db,PartialApi(),args)
+            report=json.loads((Path(directory)/"outputs"/
+                "sportsapi_backfill_report.json").read_text(encoding="utf-8"))
+        self.assertFalse(report["coverage"][0]["complete"])
+        self.assertEqual(report["coverage"][0]["next_page"],1)
 
 
 if __name__ == "__main__":
