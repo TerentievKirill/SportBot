@@ -311,3 +311,47 @@ def link_article_mentions(db: sqlite3.Connection, article_id: int,
         """,(article_id,team_id,basis,utcnow()))
         inserted += db.total_changes-before
     return inserted
+
+
+def related_news_for_fixture(db: sqlite3.Connection, provider: str, sport: str,
+                             external_id: str | int, limit: int = 15) -> dict | None:
+    """Read canonical IDs and article mentions for a fixture; no inference."""
+    table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='match_external_ids'"
+    ).fetchone()
+    if not table:
+        return None
+    row = db.execute("""
+        SELECT m.id AS canonical_match_id,m.kickoff_utc,
+            MAX(CASE WHEN p.position=1 THEN p.team_id END) AS home_team_id,
+            MAX(CASE WHEN p.position=2 THEN p.team_id END) AS away_team_id
+        FROM match_external_ids x
+        JOIN canonical_matches m ON m.id=x.match_id
+        LEFT JOIN match_participants p ON p.match_id=m.id
+        WHERE x.provider=? AND x.sport=? AND x.external_id=?
+        GROUP BY m.id
+    """,(provider,sport,str(external_id))).fetchone()
+    if not row:
+        return None
+    result = dict(row)
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='news_articles'"
+    ).fetchone():
+        ids = [x for x in (row["home_team_id"],row["away_team_id"]) if x is not None]
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            sql = """
+                SELECT DISTINCT a.id,a.title,a.published_at,a.canonical_url,
+                    a.download_status,n.link_basis,n.team_id
+                FROM news_article_teams n
+                JOIN news_articles a ON a.id=n.article_id
+                WHERE n.team_id IN (""" + placeholders + """)
+                ORDER BY COALESCE(a.published_at,a.first_seen_at) DESC
+                LIMIT ?
+            """
+            result["article_mentions"] = [dict(x) for x in
+                                          db.execute(sql, [*ids,limit])]
+        else:
+            result["article_mentions"] = []
+    result["note"] = "Article mentions are unverified references, not injury facts."
+    return result
