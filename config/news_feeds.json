@@ -101,6 +101,80 @@
         "bbc.co.uk",
         "bbc.com"
       ]
+    },
+    {
+      "name": "ESPN NHL",
+      "url": "https://www.espn.com/espn/rss/nhl/news",
+      "sport": "hockey",
+      "domains": [
+        "espn.com"
+      ]
+    },
+    {
+      "name": "BBC Ice Hockey",
+      "url": "https://feeds.bbci.co.uk/sport/ice-hockey/rss.xml",
+      "sport": "hockey",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "The Athletic NHL",
+      "url": "https://www.nytimes.com/athletic/rss/nhl/",
+      "sport": "hockey",
+      "domains": [
+        "nytimes.com"
+      ]
+    },
+    {
+      "name": "ESPN NBA",
+      "url": "https://www.espn.com/espn/rss/nba/news",
+      "sport": "basketball",
+      "domains": [
+        "espn.com"
+      ]
+    },
+    {
+      "name": "BBC Basketball",
+      "url": "https://feeds.bbci.co.uk/sport/basketball/rss.xml",
+      "sport": "basketball",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "Guardian NBA",
+      "url": "https://www.theguardian.com/sport/nba/rss",
+      "sport": "basketball",
+      "domains": [
+        "theguardian.com"
+      ]
+    },
+    {
+      "name": "WorldOfVolley",
+      "url": "https://worldofvolley.com/feed",
+      "sport": "volleyball",
+      "domains": [
+        "worldofvolley.com"
+      ]
+    },
+    {
+      "name": "ESPN Tennis",
+      "url": "https://www.espn.com/espn/rss/tennis/news",
+      "sport": "tennis",
+      "domains": [
+        "espn.com"
+      ]
+    },
+    {
+      "name": "Guardian Tennis",
+      "url": "https://www.theguardian.com/sport/tennis/rss",
+      "sport": "tennis",
+      "domains": [
+        "theguardian.com"
+      ]
     }
   ]
 }
