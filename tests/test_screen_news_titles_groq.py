@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from catalog_db import init_catalog
 from screen_news_titles_groq import (
-    build_messages, load_search_matches, sample_review, screen_one_model,
+    build_messages, load_search_matches, persist_screenings, sample_review, screen_one_model,
     validate_response,
 )
 
@@ -69,6 +69,27 @@ class BulkNewsScreenTests(unittest.TestCase):
         }
         samples = sample_review(articles, results)
         self.assertEqual({1, 2}, {x["id"] for x in samples["disagreements"]})
+
+    def test_single_model_review_and_persistent_decisions_without_news_copy(self):
+        articles = load_search_matches(self.db, "Arsenal", 14)
+        labels = {"openai/gpt-oss-20b": {
+            "candidates": [{"id": 1, "category": "injury", "reason_ru": "Травма"}],
+            "uncertain_ids": [], "excluded_ids": [2],
+        }}
+        samples = sample_review(articles, labels)
+        self.assertEqual([1], [x["id"] for x in samples["selected"]])
+        # Existing user databases may predate the new screening table.
+        self.db.execute("DROP TABLE news_ai_screenings")
+        self.assertEqual(2, persist_screenings(self.db, "Arsenal", articles, labels))
+        self.assertEqual(2, persist_screenings(self.db, "Arsenal", articles, labels))
+        stored = self.db.execute("""
+            SELECT article_id,decision,category FROM news_ai_screenings
+            WHERE team='Arsenal' ORDER BY article_id
+        """).fetchall()
+        self.assertEqual([(1, "selected", "injury"), (2, "rejected", None)],
+                         [tuple(row) for row in stored])
+        self.assertEqual(3, self.db.execute(
+            "SELECT COUNT(*) FROM news_articles").fetchone()[0])
 
     def test_one_model_call_contains_all_titles(self):
         class FakeCompletions:
