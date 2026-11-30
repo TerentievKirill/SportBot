@@ -25,7 +25,8 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from catalog_db import import_fixture, merge_matches, merge_teams, merge_players, normalize
+from catalog_db import (import_fixture, merge_matches, merge_teams,
+                        merge_players, merge_competitions, normalize)
 from probe_api_sports import load_local_env
 from sync_data import open_db
 
@@ -144,6 +145,24 @@ def reconcile_fixture(db: sqlite3.Connection, new_id: int, sport: str) -> bool:
     if len(matches)!=1:
         return False
     keep_id,old_sides=matches[0]
+    competitions=db.execute("""
+        SELECT m.id,m.competition_id,c.name,c.gender
+        FROM canonical_matches m LEFT JOIN competitions c ON c.id=m.competition_id
+        WHERE m.id IN (?,?)
+    """,(keep_id,new_id)).fetchall()
+    by_match={row["id"]:row for row in competitions}
+    old_comp,new_comp=by_match[keep_id],by_match[new_id]
+    # A verified fixture also anchors the competition identity, provided
+    # the competition labels agree. Do not merge similarly named leagues alone.
+    if (old_comp["competition_id"] and new_comp["competition_id"]
+            and old_comp["competition_id"]!=new_comp["competition_id"]
+            and old_comp["name"] and new_comp["name"]
+            and normalize(old_comp["name"])==normalize(new_comp["name"])
+            and (old_comp["gender"] in (None,"unknown")
+                 or new_comp["gender"] in (None,"unknown")
+                 or old_comp["gender"]==new_comp["gender"])):
+        merge_competitions(db,int(old_comp["competition_id"]),
+                           int(new_comp["competition_id"]))
     for new_side,old_side in zip(new_sides,old_sides):
         if sport=="tennis":
             new_player,old_player=new_side["player_id"],old_side["player_id"]
@@ -404,7 +423,8 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
         db.commit()
         print("  "+state+": "+str(saved)+" fixtures, "+str(merged)+
               " cross-provider fixture matches verified",flush=True)
-    if not candidates and "tennis" in args.sports:
+    if ("tennis" in args.sports and not db.execute(
+            "SELECT 1 FROM players WHERE sport='tennis' LIMIT 1").fetchone()):
         print("No tennis players exist in the canonical database yet. "+
               "Use the seed action once to discover them.",flush=True)
     return pending
