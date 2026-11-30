@@ -56,6 +56,7 @@ class BulkNewsScreenTests(unittest.TestCase):
             "uncertain_ids": [1, 2, 999],
         }, articles)
         self.assertEqual([1], [x["id"] for x in result["candidates"]])
+        self.assertEqual("https://example.com/1", result["candidates"][0]["url"])
         self.assertEqual([2], result["uncertain_ids"])
         self.assertEqual([], result["excluded_ids"])
         self.assertEqual([999, 1, 999], result["invalid_or_duplicate_ids"])
