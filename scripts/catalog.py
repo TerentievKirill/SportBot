@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from catalog_db import init_catalog, merge_teams, merge_matches, related_news_for_fixture
+from catalog_db import init_catalog, merge_teams, merge_players, merge_matches, related_news_for_fixture
 
 ROOT=Path(__file__).resolve().parent.parent
 DEFAULT_DB=ROOT/"data"/"sportbot.sqlite3"
@@ -40,6 +40,10 @@ def main() -> int:
     teams.add_argument("--name",default="")
     teams.add_argument("--sport",default="")
     teams.add_argument("--limit",type=int,default=50)
+    players=sub.add_parser("players")
+    players.add_argument("--name",default="")
+    players.add_argument("--sport",default="tennis")
+    players.add_argument("--limit",type=int,default=50)
     matches=sub.add_parser("matches")
     matches.add_argument("--team",default="")
     matches.add_argument("--sport",default="")
@@ -52,6 +56,10 @@ def main() -> int:
     merge.add_argument("--keep",type=int,required=True)
     merge.add_argument("--remove",type=int,required=True)
     merge.add_argument("--yes",action="store_true")
+    mp=sub.add_parser("merge-players")
+    mp.add_argument("--keep",type=int,required=True)
+    mp.add_argument("--remove",type=int,required=True)
+    mp.add_argument("--yes",action="store_true")
     mm=sub.add_parser("merge-matches")
     mm.add_argument("--keep",type=int,required=True)
     mm.add_argument("--remove",type=int,required=True)
@@ -73,6 +81,20 @@ def main() -> int:
             if args.name:
                 sql+=" AND lower(t.name) LIKE lower(?)";params.append("%"+args.name+"%")
             sql+=" GROUP BY t.id ORDER BY t.name,t.id LIMIT ?"
+            params.append(max(1,args.limit))
+            print(json.dumps([dict(r) for r in db.execute(sql,params)],
+                             ensure_ascii=False,indent=2))
+        elif args.action=="players":
+            sql="""SELECT p.id,p.name,p.sport,p.gender,p.country,
+                 GROUP_CONCAT(x.provider || ':' || x.external_id, ', ') AS external_ids
+                 FROM players p LEFT JOIN player_external_ids x ON x.player_id=p.id
+                 WHERE 1=1"""
+            params=[]
+            if args.sport:
+                sql+=" AND p.sport=?";params.append(args.sport)
+            if args.name:
+                sql+=" AND lower(p.name) LIKE lower(?)";params.append("%"+args.name+"%")
+            sql+=" GROUP BY p.id ORDER BY p.name,p.id LIMIT ?"
             params.append(max(1,args.limit))
             print(json.dumps([dict(r) for r in db.execute(sql,params)],
                              ensure_ascii=False,indent=2))
@@ -105,6 +127,12 @@ def main() -> int:
             merge_teams(db,args.keep,args.remove)
             db.commit()
             print("Merged "+str(args.remove)+" into "+str(args.keep))
+        elif args.action=="merge-players":
+            if not args.yes:
+                raise ValueError("Inspect both player IDs before merging, then add --yes")
+            merge_players(db,args.keep,args.remove)
+            db.commit()
+            print("Merged player "+str(args.remove)+" into "+str(args.keep))
         elif args.action=="merge-matches":
             if not args.yes:
                 raise ValueError("Verify both fixtures, then add --yes")
