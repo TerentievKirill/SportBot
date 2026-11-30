@@ -11,7 +11,7 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 - `match_snapshots`: provider evidence for a canonical fixture (details, statistics)
 - `news_sources`, `news_articles`, `news_article_sources`, `news_article_teams`
 
-One entity can have IDs from several providers. Entities with equal names are **not** merged automatically. Use an explicitly verified merge after inspecting both identities.
+One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A new SportsAPI.app importer may automatically verify an exact cross-provider fixture when sport, both participants in order and kickoff (within 15 minutes) agree uniquely; then it links both providers' match/team/player IDs and the identically named competition. All other identities remain isolated for manual inspection.
 
 News links are technical **mentions** and do not establish that a claim about injury or availability is true.
 
@@ -46,7 +46,8 @@ All commands take `--db` to select a different SQLite file. `--provider` and oth
 ## Current limitations
 
 - SportAPI and API-Sports free tier calendars and details may be unavailable for some dates or leagues.
-- Tennis schedules need another source. The data model supports tennis players.
+- SportsAPI.app is connected for selective 14-day gaps and one-day tennis discovery. Actual free-plan API access and ATP/WTA singles coverage require live verification.
 - SportsEvents24 often omits stable team IDs; such match participants are not fabricated.
-- Provider matches are kept separate until equivalence is explicitly checked.
+- Provider matches are kept separate until equivalence is verified, automatically by unique fixture evidence or explicitly by the developer.
+- `python scripts/catalog.py mappings --provider sportsapi_app` lists currently verified cross-provider mappings. The SportsAPI.app search candidate IDs are tracked separately until confirmed.
 - The archive stores publisher RSS data and article text, but does not validate all journalistic claims.
