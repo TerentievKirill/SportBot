@@ -327,6 +327,11 @@ def main() -> int:
     month.add_argument("--month",required=True)
     month.add_argument("--sports",nargs="+")
     month.add_argument("--refresh",action="store_true")
+    window = sub.add_parser("range")
+    window.add_argument("--from-date",default=date.today().isoformat())
+    window.add_argument("--days",type=int,default=7)
+    window.add_argument("--sports",nargs="+")
+    window.add_argument("--refresh",action="store_true")
     detail = sub.add_parser("detail")
     detail.add_argument("--sport",required=True)
     detail.add_argument("--id",required=True)
@@ -363,6 +368,11 @@ def main() -> int:
         else:
             if args.action == "day":
                 dates = [date.fromisoformat(args.date)]
+            elif args.action == "range":
+                if not 1 <= args.days <= 31:
+                    raise ValueError("--days must be 1..31")
+                start = date.fromisoformat(args.from_date)
+                dates = [start+timedelta(days=n) for n in range(args.days)]
             else:
                 start = date.fromisoformat(args.month+"-01")
                 following = date(start.year+1,1,1) if start.month == 12 else date(start.year,start.month+1,1)
