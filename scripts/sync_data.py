@@ -238,6 +238,78 @@ def get_sportapi_detail(db: sqlite3.Connection, api: Api, sport: str,
     db.commit()
 
 
+
+def get_sportapi_history(db: sqlite3.Connection, api: Api, sport: str,
+                         fixture_id: str, last: int) -> None:
+    if sport != "football":
+        raise ValueError("Detailed historical stats currently available for football")
+    row = db.execute("""
+        SELECT m.kickoff_utc,
+          MAX(CASE WHEN p.position=1 THEN t2.external_id END) AS home_provider_id,
+          MAX(CASE WHEN p.position=2 THEN t2.external_id END) AS away_provider_id
+        FROM match_external_ids x
+        JOIN canonical_matches m ON m.id=x.match_id
+        LEFT JOIN match_participants p ON p.match_id=m.id
+        LEFT JOIN team_external_ids t2 ON t2.team_id=p.team_id AND t2.provider='sportapi'
+        WHERE x.provider='sportapi' AND x.sport=? AND x.external_id=?
+        GROUP BY m.id
+    """,(sport,str(fixture_id))).fetchone()
+    if not row:
+        raise ValueError("Match not in the catalog; import calendar first")
+    selected: dict[str,dict] = {}
+    for side in ("home","away"):
+        team_id=row[side+"_provider_id"]
+        if not team_id:
+            continue
+        payload=api.get(sport,"/teams/"+str(team_id),ttl_hours=24)
+        if not payload:
+            continue
+        matches=payload.get("matches") or []
+        completed=[]
+        for item in matches:
+            if not isinstance(item,dict):
+                continue
+            status=item.get("status")
+            if isinstance(status,dict):
+                status=status.get("short")
+            when=item.get("date") or item.get("kickoff_utc") or item.get("datetime")
+            if status not in ("FT","AET","PEN") or not when:
+                continue
+            if str(when)[:10]>=str(row["kickoff_utc"])[:10]:
+                continue
+            completed.append(item)
+        completed.sort(key=lambda x:str(x.get("date") or x.get("kickoff_utc") or ""),reverse=True)
+        for item in completed[:last]:
+            if item.get("id") is not None:
+                selected[str(item["id"])]=item
+    print("Historical fixtures selected: "+str(len(selected)))
+    for previous_id,item in selected.items():
+        if api.used>=api.budget or api.blocked:
+            print("  STOP: daily/per-run budget")
+            break
+        payload=api.get(sport,"/fixtures/"+previous_id+"/stats",ttl_hours=168)
+        if payload is None:
+            continue
+        previous= parse_sportapi(sport,item)
+        if previous:
+            import_fixture(db,**previous)
+        else:
+            import_fixture(db,provider="sportapi",sport=sport,fixture_id=previous_id,
+                           kickoff=item.get("date"),status=item.get("status"),
+                           league_id=None,league_name=None,
+                           home_id=None,home_name=None,away_id=None,away_name=None)
+        canonical=db.execute("""
+            SELECT match_id FROM match_external_ids
+            WHERE provider='sportapi' AND sport=? AND external_id=?
+        """,(sport,previous_id)).fetchone()[0]
+        db.execute("""
+            INSERT INTO match_snapshots(match_id,provider,category,fetched_at,payload)
+            VALUES(?,?,?,?,?)
+        """,(canonical,"sportapi","statistics",utcnow(),
+             json.dumps(payload,ensure_ascii=False)))
+        db.commit()
+    print("Historical API requests used: "+str(api.used))
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Fresh SportBot data sync (one canonical DB)")
     p.add_argument("--db",default=str(DB))
@@ -260,6 +332,11 @@ def main() -> int:
     detail.add_argument("--id",required=True)
     detail.add_argument("--extended",action="store_true")
     detail.add_argument("--refresh",action="store_true")
+    history = sub.add_parser("history")
+    history.add_argument("--sport",required=True)
+    history.add_argument("--id",required=True)
+    history.add_argument("--last",type=int,default=4)
+    history.add_argument("--refresh",action="store_true")
     args = p.parse_args()
     try:
         db = open_db(Path(args.db))
@@ -276,10 +353,13 @@ def main() -> int:
             raise ValueError("Missing key in .env: " + key)
         api = Api(db,args.provider,args.max_requests,args.delay,args.timeout,
                   getattr(args,"refresh",False))
-        if args.action == "detail":
+        if args.action in ("detail","history"):
             if args.provider != "sportapi":
-                raise ValueError("Detail currently implemented for SportAPI.ai only")
-            get_sportapi_detail(db,api,args.sport,args.id,args.extended)
+                raise ValueError("Detail/history currently implemented for SportAPI.ai only")
+            if args.action == "detail":
+                get_sportapi_detail(db,api,args.sport,args.id,args.extended)
+            else:
+                get_sportapi_history(db,api,args.sport,args.id,args.last)
         else:
             if args.action == "day":
                 dates = [date.fromisoformat(args.date)]
