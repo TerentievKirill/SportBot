@@ -291,6 +291,10 @@ def run_sync(db: sqlite3.Connection, args: argparse.Namespace, team: str | None)
 
 
 def main() -> int:
+    # RSS titles include characters absent from Windows legacy console encodings.
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,"reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Global source-only news archive")
     parser.add_argument("--db", default=str(DB_DEFAULT))
     parser.add_argument("--feeds", default=str(FEEDS_DEFAULT))
