@@ -36,10 +36,6 @@ OFFICIAL = {
 PRESS = ["bbc.com", "skysports.com", "espn.com", "reuters.com",
          "theguardian.com", "apnews.com"]
 DEFAULT_TEAMS = ["Chelsea", "Liverpool"]
-TOPICS = ["injury", "injured", "fitness", "squad", "suspended", "suspension",
-          "return", "manager", "coach", "team news", "training", "hamstring",
-          "knee", "ankle", "press conference", "available", "unavailable"]
-
 
 def allowed_domain(url: str, domains: list[str]) -> bool:
     host = (urllib.parse.urlparse(url).hostname or "").lower().rstrip(".")
@@ -177,9 +173,6 @@ def inspect_article(candidate: dict, domains: list[str], timeout: int,
         paragraphs = list(dict.fromkeys(parser.paragraphs))
         result["text"] = "\n".join(paragraphs)[:15_000]
         result["paragraph_count"] = len(paragraphs)
-        words = " ".join([result.get("page_title") or "", result["text"]]).lower()
-        result["news_topics"] = [topic for topic in TOPICS if topic in words]
-        result["possibly_relevant"] = bool(result["news_topics"])
         result["full_text_available"] = len(result["text"]) >= 600
         result["download_status"] = "ok" if result["full_text_available"] else "short_or_blocked"
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError,
@@ -379,7 +372,6 @@ def main() -> int:
                 "inspected": len(articles),
                 "pages_with_text": sum(x["full_text_available"] for x in articles),
                 "pages_with_publication_date": sum(x["date_confirmed"] for x in articles),
-                "possibly_relevant_articles": sum(x.get("possibly_relevant", False) for x in articles),
                 "dated_in_period": sum(x.get("in_requested_period") is True for x in articles),
                 "download_outcomes": dict(Counter(x["download_status"] for x in articles)),
                 "articles": articles,
