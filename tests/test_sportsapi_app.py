@@ -96,6 +96,40 @@ class SportsApiAppTests(unittest.TestCase):
             )
         ]
         self.assertEqual(len(set(team_ids)), 1)
+        league_ids = self.db.execute(
+            "SELECT DISTINCT competition_id FROM competition_external_ids "
+            "WHERE sport='football' AND provider IN ('sportapi','sportsapi_app')"
+        ).fetchall()
+        self.assertEqual(len(league_ids), 1)
+
+    def test_verified_competition_merge_preserves_matching_seasons(self):
+        prior = self.fixture(
+            provider="sportapi", sport="football", external_id=510,
+            time_delta=timedelta(days=1), home_id=1, home="Chelsea",
+            away_id=2, away="Liverpool",
+        )
+        added = self.fixture(
+            provider="sportsapi_app", sport="football", external_id=511,
+            time_delta=timedelta(days=1), home_id=101, home="Chelsea",
+            away_id=102, away="Liverpool",
+        )
+        a, b = self.db.execute(
+            "SELECT id FROM competitions ORDER BY id"
+        ).fetchall()
+        self.db.execute("INSERT INTO seasons(competition_id,label) VALUES(?,?)",(a[0],"2026"))
+        self.db.execute("INSERT INTO seasons(competition_id,label) VALUES(?,?)",(b[0],"2026"))
+        newer_season = self.db.execute(
+            "SELECT id FROM seasons WHERE competition_id=?",(b[0],)
+        ).fetchone()[0]
+        self.db.execute(
+            "UPDATE canonical_matches SET season_id=? WHERE id=?",(newer_season,added)
+        )
+        self.assertTrue(reconcile_fixture(self.db,added,"football"))
+        count = self.db.execute("SELECT COUNT(*) FROM seasons").fetchone()[0]
+        self.assertEqual(count,1)
+        self.assertEqual(self.db.execute(
+            "SELECT competition_id FROM canonical_matches WHERE id=?",(prior,)
+        ).fetchone()[0],a[0])
 
     def test_verifies_and_merges_tennis_player_ids(self):
         prior = self.fixture(
