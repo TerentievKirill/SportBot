@@ -380,6 +380,38 @@ def merge_players(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
     db.execute("DELETE FROM players WHERE id=?",(remove_id,))
 
 
+def merge_competitions(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
+    """Link a competition after an actual fixture proves cross-provider identity."""
+    if keep_id == remove_id:
+        return
+    rows=db.execute(
+        "SELECT id,sport FROM competitions WHERE id IN (?,?)",(keep_id,remove_id)
+    ).fetchall()
+    if len(rows)!=2 or rows[0]["sport"]!=rows[1]["sport"]:
+        raise ValueError("Both competitions must exist and belong to the same sport")
+    # A single competition can have the same season in multiple provider feeds.
+    # Keep the original season row and repoint matches if labels collide.
+    for season in db.execute(
+        "SELECT id,label FROM seasons WHERE competition_id=?",(remove_id,)
+    ).fetchall():
+        existing=db.execute(
+            "SELECT id FROM seasons WHERE competition_id=? AND label=?",
+            (keep_id,season["label"])
+        ).fetchone()
+        if existing:
+            db.execute("UPDATE canonical_matches SET season_id=? WHERE season_id=?",
+                       (existing["id"],season["id"]))
+            db.execute("DELETE FROM seasons WHERE id=?",(season["id"],))
+        else:
+            db.execute("UPDATE seasons SET competition_id=? WHERE id=?",
+                       (keep_id,season["id"]))
+    db.execute("UPDATE competition_external_ids SET competition_id=? WHERE competition_id=?",
+               (keep_id,remove_id))
+    db.execute("UPDATE canonical_matches SET competition_id=? WHERE competition_id=?",
+               (keep_id,remove_id))
+    db.execute("DELETE FROM competitions WHERE id=?",(remove_id,))
+
+
 
 def link_article_mentions(db: sqlite3.Connection, article_id: int,
                           title: str | None, description: str | None,
