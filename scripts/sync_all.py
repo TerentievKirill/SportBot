@@ -11,6 +11,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from datetime import date,timedelta
 from pathlib import Path
 
@@ -92,23 +93,35 @@ def main() -> int:
     results=[]
     stop_se24=False
     for i,(label,argv,is_se24) in enumerate(steps,1):
-        command=[sys.executable,str(ROOT/argv[0]),*argv[1:]]
+        # Unbuffered child process + streamed combined output: users can see
+        # each API call while it happens instead of waiting minutes per step.
+        command=[sys.executable,"-u",str(ROOT/argv[0]),*argv[1:]]
         print("\n["+str(i)+"/"+str(len(steps))+"] "+label,flush=True)
         if args.dry_run:
             print("  "+subprocess.list2cmdline(command),flush=True)
             continue
         if is_se24 and stop_se24:
+            print("  SKIPPED after previous SportsEvents24 quota/auth error.",flush=True)
             results.append({"step":label,"status":"skipped_after_provider_error"})
             continue
-        proc=subprocess.run(command,cwd=ROOT,check=False,
-                            capture_output=True,text=True,errors="replace")
-        if proc.stdout:
-            print(proc.stdout,end="",flush=True)
-        if proc.stderr:
-            print(proc.stderr,end="",file=sys.stderr,flush=True)
-        results.append({"step":label,"exit_code":proc.returncode})
-        if is_se24 and proc.returncode:
-            message=(proc.stdout+" "+proc.stderr).lower()
+        started=time.monotonic()
+        output_parts=[]
+        with subprocess.Popen(command,cwd=ROOT,stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT,text=True,
+                              errors="replace",bufsize=1) as proc:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                print(line,end="",flush=True)
+                if is_se24:
+                    output_parts.append(line)
+            exit_code=proc.wait()
+        duration=round(time.monotonic()-started,1)
+        results.append({"step":label,"exit_code":exit_code,
+                        "duration_seconds":duration})
+        print("  STEP "+("OK" if exit_code==0 else "FAILED")+
+              " ("+str(duration)+"s)",flush=True)
+        if is_se24 and exit_code:
+            message="".join(output_parts).lower()
             if any(token in message for token in ("http 429","http 403","http 401")):
                 stop_se24=True
                 print("  Stopping SportsEvents24 after quota/auth error.",flush=True)
