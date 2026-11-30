@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""SportBot canonical SQLite catalog.
+
+Provider IDs are external references. A guessed name match never silently
+joins two providers' teams. Use explicit linking when equivalence is verified.
+Existing historical API tables can coexist during the transition.
+"""
+from __future__ import annotations
+import json
+import re
+import sqlite3
+from datetime import datetime, timezone
+
+
+def utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def normalize(name: str) -> str:
+    return re.sub(r"\s+", " ", name.casefold().replace("ё", "е")).strip()
+
+
+SCHEMA = """
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS sports (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL
+);
+INSERT OR IGNORE INTO sports VALUES
+ ('football','Football'),('hockey','Hockey'),('basketball','Basketball'),
+ ('volleyball','Volleyball'),('tennis','Tennis');
+
+CREATE TABLE IF NOT EXISTS teams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    name TEXT NOT NULL,
+    country TEXT,
+    gender TEXT NOT NULL DEFAULT 'unknown',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_teams_lookup ON teams(sport,name,gender,country);
+
+CREATE TABLE IF NOT EXISTS players (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    name TEXT NOT NULL,
+    country TEXT,
+    gender TEXT NOT NULL DEFAULT 'unknown',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_rosters (
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    valid_from TEXT NOT NULL,
+    valid_to TEXT,
+    provider TEXT,
+    PRIMARY KEY(team_id,player_id,valid_from)
+);
+CREATE TABLE IF NOT EXISTS competitions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    name TEXT NOT NULL,
+    country TEXT,
+    gender TEXT NOT NULL DEFAULT 'unknown',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS seasons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    competition_id INTEGER NOT NULL REFERENCES competitions(id),
+    label TEXT NOT NULL,
+    UNIQUE(competition_id,label)
+);
+CREATE TABLE IF NOT EXISTS team_external_ids (
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    provider TEXT NOT NULL,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    external_id TEXT NOT NULL,
+    UNIQUE(provider,sport,external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_team_external_id_team ON team_external_ids(team_id);
+CREATE TABLE IF NOT EXISTS player_external_ids (
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    provider TEXT NOT NULL,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    external_id TEXT NOT NULL,
+    UNIQUE(provider,sport,external_id)
+);
+CREATE TABLE IF NOT EXISTS competition_external_ids (
+    competition_id INTEGER NOT NULL REFERENCES competitions(id),
+    provider TEXT NOT NULL,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    external_id TEXT NOT NULL,
+    UNIQUE(provider,sport,external_id)
+);
+CREATE TABLE IF NOT EXISTS canonical_matches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    competition_id INTEGER REFERENCES competitions(id),
+    season_id INTEGER REFERENCES seasons(id),
+    kickoff_utc TEXT,
+    status TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_canonical_matches_kickoff
+  ON canonical_matches(sport,kickoff_utc);
+CREATE TABLE IF NOT EXISTS match_external_ids (
+    match_id INTEGER NOT NULL REFERENCES canonical_matches(id),
+    provider TEXT NOT NULL,
+    sport TEXT NOT NULL REFERENCES sports(id),
+    external_id TEXT NOT NULL,
+    UNIQUE(provider,sport,external_id)
+);
+CREATE TABLE IF NOT EXISTS match_participants (
+    match_id INTEGER NOT NULL REFERENCES canonical_matches(id),
+    position INTEGER NOT NULL CHECK(position IN (1,2)),
+    role TEXT NOT NULL CHECK(role IN ('home','away','player1','player2')),
+    team_id INTEGER REFERENCES teams(id),
+    player_id INTEGER REFERENCES players(id),
+    PRIMARY KEY(match_id,position),
+    CHECK ((team_id IS NOT NULL AND player_id IS NULL)
+        OR (team_id IS NULL AND player_id IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS news_article_teams (
+    article_id INTEGER NOT NULL,
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    link_basis TEXT NOT NULL CHECK(link_basis IN ('source_feed','name_mention','verified')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(article_id,team_id,link_basis)
+);
+"""
+
+
+def init_catalog(db: sqlite3.Connection) -> None:
+    db.executescript(SCHEMA)
+
+
+def _resolve(db: sqlite3.Connection, table: str, mapping: str, foreign_col: str,
+             sport: str, provider: str, external_id: str | int | None,
+             name: str | None, gender: str = "unknown",
+             country: str | None = None) -> int | None:
+    if external_id is None or not str(external_id).strip():
+        return None
+    external_id = str(external_id).strip()
+    if not provider or not sport:
+        raise ValueError("Provider and sport are required")
+    found = db.execute(
+        f"SELECT {foreign_col} FROM {mapping} "
+        "WHERE provider=? AND sport=? AND external_id=?",
+        (provider,sport,external_id)).fetchone()
+    if found:
+        entity_id = int(found[0])
+        if name and name.strip():
+            old = db.execute(f"SELECT name FROM {table} WHERE id=?", (entity_id,)).fetchone()
+            if old and not old[0]:
+                db.execute(f"UPDATE {table} SET name=? WHERE id=?", (name.strip(),entity_id))
+        return entity_id
+    safe_name = (name or "").strip() or f"Unknown {provider} {external_id}"
+    # No implicit cross-provider merge. Identical names can denote reserve,
+    # men's, women's or independent teams, and API coverage can be incorrect.
+    result = db.execute(
+        f"INSERT INTO {table}(sport,name,country,gender,created_at) VALUES(?,?,?,?,?)",
+        (sport,safe_name,country,gender,utcnow()))
+    entity_id = result.lastrowid
+    db.execute(
+        f"INSERT INTO {mapping}({foreign_col},provider,sport,external_id) VALUES(?,?,?,?)",
+        (entity_id,provider,sport,external_id))
+    return int(entity_id)
+
+
+def resolve_team(db: sqlite3.Connection, sport: str, provider: str,
+                 external_id: str | int | None, name: str | None,
+                 gender: str = "unknown", country: str | None = None) -> int | None:
+    return _resolve(db,"teams","team_external_ids","team_id",sport,provider,
+                    external_id,name,gender,country)
+
+
+def resolve_player(db: sqlite3.Connection, sport: str, provider: str,
+                   external_id: str | int | None, name: str | None,
+                   gender: str = "unknown", country: str | None = None) -> int | None:
+    return _resolve(db,"players","player_external_ids","player_id",sport,provider,
+                    external_id,name,gender,country)
+
+
+def resolve_competition(db: sqlite3.Connection, sport: str, provider: str,
+                        external_id: str | int | None, name: str | None,
+                        gender: str = "unknown", country: str | None = None) -> int | None:
+    return _resolve(db,"competitions","competition_external_ids","competition_id",
+                    sport,provider,external_id,name,gender,country)
+
+
+def upsert_match(db: sqlite3.Connection, *, provider: str, sport: str,
+                 external_id: str | int, kickoff: str | None,
+                 status: str | None, competition_id: int | None,
+                 home_team_id: int | None, away_team_id: int | None,
+                 season: str | None = None) -> int:
+    external_id = str(external_id)
+    row = db.execute(
+        "SELECT match_id FROM match_external_ids "
+        "WHERE provider=? AND sport=? AND external_id=?",
+        (provider,sport,external_id)).fetchone()
+    season_id = None
+    if competition_id and season:
+        db.execute(
+            "INSERT OR IGNORE INTO seasons(competition_id,label) VALUES(?,?)",
+            (competition_id,str(season)))
+        season_id = db.execute(
+            "SELECT id FROM seasons WHERE competition_id=? AND label=?",
+            (competition_id,str(season))).fetchone()[0]
+    if row:
+        match_id = int(row[0])
+        db.execute("""
+            UPDATE canonical_matches
+            SET kickoff_utc=?,status=?,competition_id=?,season_id=?,updated_at=?
+            WHERE id=?
+        """,(kickoff,status,competition_id,season_id,utcnow(),match_id))
+    else:
+        result = db.execute("""
+            INSERT INTO canonical_matches(sport,competition_id,season_id,
+                                          kickoff_utc,status,updated_at)
+            VALUES(?,?,?,?,?,?)
+        """,(sport,competition_id,season_id,kickoff,status,utcnow()))
+        match_id = int(result.lastrowid)
+        db.execute("""
+            INSERT INTO match_external_ids(match_id,provider,sport,external_id)
+            VALUES(?,?,?,?)
+        """,(match_id,provider,sport,external_id))
+    for position,role,team_id in ((1,"home",home_team_id),(2,"away",away_team_id)):
+        if team_id is None:
+            db.execute("DELETE FROM match_participants WHERE match_id=? AND position=?",
+                       (match_id,position))
+        else:
+            db.execute("""
+                INSERT INTO match_participants(match_id,position,role,team_id)
+                VALUES(?,?,?,?)
+                ON CONFLICT(match_id,position) DO UPDATE SET
+                  role=excluded.role,team_id=excluded.team_id,player_id=NULL
+            """,(match_id,position,role,team_id))
+    return match_id
+
+
+def import_fixture(db: sqlite3.Connection, *, provider: str, sport: str,
+                   fixture_id: str | int, kickoff: str | None,
+                   status: str | None, league_id: str | int | None,
+                   league_name: str | None, home_id: str | int | None,
+                   home_name: str | None, away_id: str | int | None,
+                   away_name: str | None, season: str | None = None) -> int:
+    """One transaction can call this repeatedly before committing."""
+    init_catalog(db)
+    comp_id = resolve_competition(db,sport,provider,league_id,league_name)
+    home_team = resolve_team(db,sport,provider,home_id,home_name)
+    away_team = resolve_team(db,sport,provider,away_id,away_name)
+    return upsert_match(db,provider=provider,sport=sport,external_id=fixture_id,
+                        kickoff=kickoff,status=status,competition_id=comp_id,
+                        home_team_id=home_team,away_team_id=away_team,season=season)
+
+
+def merge_teams(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
+    """Explicit merge only, after user verifies matching entities."""
+    if keep_id == remove_id:
+        return
+    rows = db.execute("SELECT id,sport FROM teams WHERE id IN (?,?)",
+                      (keep_id,remove_id)).fetchall()
+    if len(rows) != 2 or rows[0][1] != rows[1][1]:
+        raise ValueError("Both teams must exist and belong to the same sport")
+    # Preserve external IDs and match/news references. A team can have multiple
+    # providers and multiple aliases within one provider.
+    db.execute("UPDATE team_external_ids SET team_id=? WHERE team_id=?",
+               (keep_id,remove_id))
+    db.execute("UPDATE match_participants SET team_id=? WHERE team_id=?",
+               (keep_id,remove_id))
+    db.execute("""
+        INSERT OR IGNORE INTO news_article_teams(article_id,team_id,link_basis,created_at)
+        SELECT article_id,?,link_basis,created_at
+        FROM news_article_teams WHERE team_id=?
+    """,(keep_id,remove_id))
+    db.execute("DELETE FROM news_article_teams WHERE team_id=?",(remove_id,))
+    db.execute("""
+        INSERT OR IGNORE INTO team_rosters(team_id,player_id,valid_from,valid_to,provider)
+        SELECT ?,player_id,valid_from,valid_to,provider
+        FROM team_rosters WHERE team_id=?
+    """,(keep_id,remove_id))
+    db.execute("DELETE FROM team_rosters WHERE team_id=?",(remove_id,))
+    db.execute("DELETE FROM teams WHERE id=?",(remove_id,))
