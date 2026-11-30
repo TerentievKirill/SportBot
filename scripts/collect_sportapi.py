@@ -122,12 +122,15 @@ def normalized(sport: str, game: dict) -> dict | None:
     }
 
 
+from catalog_db import import_fixture, init_catalog
+
 def import_response(db: sqlite3.Connection, sport: str, day: date, payload: dict) -> int:
     records = payload.get("data")
     if isinstance(records,dict):
         records = records.get("games") or records.get("fixtures") or records.get("events")
     if not isinstance(records,list):
         raise ValueError(f"Unexpected SportAPI response for {sport}: data is not an array")
+    init_catalog(db)
     count=0
     for game in records:
         if not isinstance(game,dict):
@@ -150,6 +153,13 @@ def import_response(db: sqlite3.Connection, sport: str, day: date, payload: dict
            status=excluded.status,home_score=excluded.home_score,
            away_score=excluded.away_score,raw_json=excluded.raw_json,
            fetched_at=excluded.fetched_at""",record)
+        import_fixture(db, provider="sportapi", sport=sport,
+                       fixture_id=record["source_id"], kickoff=record["date_utc"],
+                       status=str(record["status"]) if record["status"] is not None else None,
+                       league_id=record["league_source_id"],
+                       league_name=record["league_name"],
+                       home_id=record["home_source_id"],home_name=record["home_name"],
+                       away_id=record["away_source_id"],away_name=record["away_name"])
         count+=1
     db.execute("""INSERT INTO external_calendar_cache(source,sport,date,fetched_at,raw_json)
        VALUES(?,?,?,?,?) ON CONFLICT(source,sport,date) DO UPDATE SET
