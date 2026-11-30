@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from catalog_db import init_catalog, merge_teams, related_news_for_fixture
+from catalog_db import init_catalog, merge_teams, merge_matches, related_news_for_fixture
 
 ROOT=Path(__file__).resolve().parent.parent
 DEFAULT_DB=ROOT/"data"/"sportbot.sqlite3"
@@ -52,6 +52,10 @@ def main() -> int:
     merge.add_argument("--keep",type=int,required=True)
     merge.add_argument("--remove",type=int,required=True)
     merge.add_argument("--yes",action="store_true")
+    mm=sub.add_parser("merge-matches")
+    mm.add_argument("--keep",type=int,required=True)
+    mm.add_argument("--remove",type=int,required=True)
+    mm.add_argument("--yes",action="store_true")
     args=p.parse_args()
     try:
         db=connect(Path(args.db))
@@ -101,6 +105,12 @@ def main() -> int:
             merge_teams(db,args.keep,args.remove)
             db.commit()
             print("Merged "+str(args.remove)+" into "+str(args.keep))
+        elif args.action=="merge-matches":
+            if not args.yes:
+                raise ValueError("Verify both fixtures, then add --yes")
+            merge_matches(db,args.keep,args.remove)
+            db.commit()
+            print("Merged match "+str(args.remove)+" into "+str(args.keep))
         db.close()
         return 0
     except (ValueError,sqlite3.Error,OSError) as exc:
