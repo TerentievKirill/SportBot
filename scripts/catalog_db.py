@@ -412,16 +412,23 @@ def related_news_for_fixture(db: sqlite3.Connection, provider: str, sport: str,
         if ids:
             placeholders = ",".join("?" for _ in ids)
             sql = """
-                SELECT DISTINCT a.id,a.title,a.published_at,a.canonical_url,
-                    a.download_status,n.link_basis,n.team_id
+                SELECT a.id,a.title,a.published_at,a.canonical_url,
+                    a.download_status,
+                    GROUP_CONCAT(DISTINCT n.link_basis) AS link_bases,
+                    GROUP_CONCAT(DISTINCT n.team_id) AS team_ids
                 FROM news_article_teams n
                 JOIN news_articles a ON a.id=n.article_id
                 WHERE n.team_id IN (""" + placeholders + """)
+                GROUP BY a.id
                 ORDER BY COALESCE(a.published_at,a.first_seen_at) DESC
                 LIMIT ?
             """
-            result["article_mentions"] = [dict(x) for x in
-                                          db.execute(sql, [*ids,limit])]
+            result["article_mentions"] = []
+            for record in db.execute(sql,[*ids,limit]):
+                entry=dict(record)
+                entry["link_bases"]=(entry["link_bases"] or "").split(",")
+                entry["team_ids"]=[int(x) for x in (entry["team_ids"] or "").split(",") if x]
+                result["article_mentions"].append(entry)
         else:
             result["article_mentions"] = []
     result["note"] = "Article mentions are unverified references, not injury facts."
