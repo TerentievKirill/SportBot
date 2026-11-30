@@ -119,6 +119,63 @@ CREATE TABLE IF NOT EXISTS match_participants (
     CHECK ((team_id IS NOT NULL AND player_id IS NULL)
         OR (team_id IS NULL AND player_id IS NOT NULL))
 );
+
+CREATE TABLE IF NOT EXISTS provider_payloads (
+    provider TEXT NOT NULL,
+    sport TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    expires_at TEXT,
+    payload TEXT NOT NULL,
+    PRIMARY KEY(provider,sport,endpoint,cache_key)
+);
+CREATE TABLE IF NOT EXISTS match_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER NOT NULL REFERENCES canonical_matches(id),
+    provider TEXT NOT NULL,
+    category TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_match_snapshots ON match_snapshots(match_id,category,fetched_at);
+CREATE TABLE IF NOT EXISTS news_sources(
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    feed_url TEXT NOT NULL UNIQUE,
+    sport TEXT NOT NULL,
+    team TEXT,
+    allowed_domains TEXT NOT NULL,
+    last_checked_at TEXT,
+    last_success_at TEXT,
+    last_error TEXT
+);
+CREATE TABLE IF NOT EXISTS news_articles(
+    id INTEGER PRIMARY KEY,
+    canonical_url TEXT NOT NULL UNIQUE,
+    original_url TEXT NOT NULL,
+    title TEXT,
+    description TEXT,
+    published_at TEXT,
+    publication_date_source TEXT,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    downloaded_at TEXT,
+    resolved_url TEXT,
+    article_title TEXT,
+    article_text TEXT,
+    content_length INTEGER NOT NULL DEFAULT 0,
+    download_status TEXT NOT NULL DEFAULT 'pending',
+    last_error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS news_article_sources(
+    article_id INTEGER NOT NULL REFERENCES news_articles(id),
+    source_id INTEGER NOT NULL REFERENCES news_sources(id),
+    PRIMARY KEY(article_id,source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_news_articles_published ON news_articles(published_at);
+CREATE INDEX IF NOT EXISTS idx_news_articles_status ON news_articles(download_status);
 CREATE TABLE IF NOT EXISTS news_article_teams (
     article_id INTEGER NOT NULL,
     team_id INTEGER NOT NULL REFERENCES teams(id),
@@ -131,7 +188,7 @@ CREATE TABLE IF NOT EXISTS news_article_teams (
 
 def init_catalog(db: sqlite3.Connection) -> None:
     # Avoid executescript (implicit commit) on every fixture import.
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_external_ids'").fetchone():
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_payloads'").fetchone():
         return
     db.executescript(SCHEMA)
 
