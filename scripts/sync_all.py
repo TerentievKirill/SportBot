@@ -76,12 +76,14 @@ def main() -> int:
     p.add_argument("--news-pages",type=int,default=80)
     p.add_argument("--se24-limit",type=int,default=31,
                    help="SportsEvents24 requests, max 31 countries/sport combinations")
+    p.add_argument("--se24-delay",type=float,default=7.5,
+                   help="Seconds between SportsEvents24 requests (limit: 10/min/IP)")
     p.add_argument("--skip-se24",action="store_true")
     p.add_argument("--dry-run",action="store_true")
     args=p.parse_args()
     if not 1<=args.days<=14 or not 1<=args.news_days<=90:
         p.error("--days must be 1..14 and --news-days must be 1..90")
-    if not 0<=args.se24_limit<=31 or args.news_pages<0:
+    if not 0<=args.se24_limit<=31 or args.news_pages<0 or args.se24_delay<6.5:
         p.error("Invalid request limits")
     start=date.fromisoformat(args.from_date)
     steps=build_steps(start,args.days,args.news_days,args.news_pages,
@@ -92,6 +94,7 @@ def main() -> int:
     print("Known gap: tennis schedule has no connected provider.")
     results=[]
     stop_se24=False
+    last_se24_started=None
     for i,(label,argv,is_se24) in enumerate(steps,1):
         # Unbuffered child process + streamed combined output: users can see
         # each API call while it happens instead of waiting minutes per step.
@@ -104,6 +107,13 @@ def main() -> int:
             print("  SKIPPED after previous SportsEvents24 quota/auth error.",flush=True)
             results.append({"step":label,"status":"skipped_after_provider_error"})
             continue
+        if is_se24:
+            if last_se24_started is not None:
+                waiting=max(0.0,args.se24_delay-(time.monotonic()-last_se24_started))
+                if waiting>0:
+                    print("  Rate-limit pause: "+str(round(waiting,1))+"s",flush=True)
+                    time.sleep(waiting)
+            last_se24_started=time.monotonic()
         started=time.monotonic()
         output_parts=[]
         with subprocess.Popen(command,cwd=ROOT,stdout=subprocess.PIPE,
@@ -122,7 +132,7 @@ def main() -> int:
               " ("+str(duration)+"s)",flush=True)
         if is_se24 and exit_code:
             message="".join(output_parts).lower()
-            if any(token in message for token in ("http 429","http 403","http 401")):
+            if any(token in message for token in ("429","403","401")):
                 stop_se24=True
                 print("  Stopping SportsEvents24 after quota/auth error.",flush=True)
     if args.dry_run:
