@@ -25,7 +25,7 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from catalog_db import import_fixture, merge_matches, merge_teams, normalize
+from catalog_db import import_fixture, merge_matches, merge_teams, merge_players, normalize
 from probe_api_sports import load_local_env
 from sync_data import open_db
 
@@ -37,7 +37,7 @@ SPORT_SLUGS={
     "football":"football", "hockey":"ice-hockey",
     "basketball":"basketball", "volleyball":"volleyball", "tennis":"tennis",
 }
-SPORT_PRIORITIES=("volleyball","hockey","basketball","football")
+SPORT_PRIORITIES=("volleyball","tennis","hockey","basketball","football")
 CHECK_TTL_HOURS=12
 
 
@@ -51,15 +51,16 @@ def utc_in(hours: float) -> str:
 
 def create_check_table(db: sqlite3.Connection) -> None:
     db.execute("""
-        CREATE TABLE IF NOT EXISTS sportsapi_schedule_checks (
-          team_id INTEGER NOT NULL REFERENCES teams(id),
+        CREATE TABLE IF NOT EXISTS sportsapi_schedule_checks_v2 (
+          entity_kind TEXT NOT NULL CHECK(entity_kind IN ('team','player')),
+          entity_id INTEGER NOT NULL,
           provider TEXT NOT NULL,
           checked_at TEXT NOT NULL,
           until_utc TEXT NOT NULL,
           remote_id TEXT,
           result_count INTEGER NOT NULL,
           state TEXT NOT NULL,
-          PRIMARY KEY(team_id,provider)
+          PRIMARY KEY(entity_kind,entity_id,provider)
         )
     """)
     db.commit()
@@ -143,8 +144,12 @@ def reconcile_fixture(db: sqlite3.Connection, new_id: int, sport: str) -> bool:
     if len(matches)!=1:
         return False
     keep_id,old_sides=matches[0]
-    if sport!="tennis":
-        for new_side,old_side in zip(new_sides,old_sides):
+    for new_side,old_side in zip(new_sides,old_sides):
+        if sport=="tennis":
+            new_player,old_player=new_side["player_id"],old_side["player_id"]
+            if new_player and old_player and new_player!=old_player:
+                merge_players(db,int(old_player),int(new_player))
+        else:
             new_team,old_team=new_side["team_id"],old_side["team_id"]
             if new_team and old_team and new_team!=old_team:
                 merge_teams(db,int(old_team),int(new_team))
@@ -251,39 +256,56 @@ class Api:
         return None
 
 
-def gap_teams(db: sqlite3.Connection, start: datetime, end: datetime,
-              sports: list[str], team_id: int | None, team_name: str | None
-              ) -> list[sqlite3.Row]:
-    marks=",".join("?" for _ in sports)
-    sql="""
-        SELECT t.id,t.name,t.sport,t.country,t.gender
-        FROM teams t
-        WHERE t.sport IN ("""+marks+""")
-          AND EXISTS (SELECT 1 FROM match_participants p
-                      WHERE p.team_id=t.id)
-          AND NOT EXISTS (
-            SELECT 1 FROM match_participants p
-            JOIN canonical_matches m ON m.id=p.match_id
-            WHERE p.team_id=t.id
-              AND julianday(m.kickoff_utc)>=julianday(?)
-              AND julianday(m.kickoff_utc)<julianday(?)
-          )
-    """
-    args=[*sports,start.isoformat(),end.isoformat()]
-    if team_id is not None:
-        sql+=" AND t.id=?";args.append(team_id)
-    if team_name:
-        sql+=" AND lower(t.name) LIKE lower(?)";args.append("%"+team_name+"%")
-    sql+=" ORDER BY CASE t.sport WHEN 'volleyball' THEN 0 WHEN 'hockey' THEN 1 "
-    sql+=" WHEN 'basketball' THEN 2 ELSE 3 END,t.name,t.id"
-    return db.execute(sql,args).fetchall()
+def gap_entities(db: sqlite3.Connection, start: datetime, end: datetime,
+                 sports: list[str], team_id: int | None,
+                 player_id: int | None, name: str | None) -> list[dict]:
+    """Find participants with no recorded kickoff in the next N days."""
+    result=[]
+    sources=[
+        ("team","teams","team_id",[s for s in sports if s!="tennis"],team_id),
+        ("player","players","player_id",["tennis"] if "tennis" in sports else [],player_id),
+    ]
+    for kind,table,foreign,selected,id_filter in sources:
+        if not selected or (team_id is not None and kind!="team") or (
+                player_id is not None and kind!="player"):
+            continue
+        marks=",".join("?" for _ in selected)
+        sql=f"""
+            SELECT e.id,e.name,e.sport,e.country,e.gender
+            FROM {table} e WHERE e.sport IN ({marks})
+              AND EXISTS (SELECT 1 FROM match_participants p
+                          WHERE p.{foreign}=e.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM match_participants p
+                JOIN canonical_matches m ON m.id=p.match_id
+                WHERE p.{foreign}=e.id
+                  AND julianday(m.kickoff_utc)>=julianday(?)
+                  AND julianday(m.kickoff_utc)<julianday(?)
+              )
+        """
+        params=[*selected,start.isoformat(),end.isoformat()]
+        if id_filter is not None:
+            sql+=" AND e.id=?"
+            params.append(id_filter)
+        if name:
+            sql+=" AND lower(e.name) LIKE lower(?)"
+            params.append("%"+name+"%")
+        for row in db.execute(sql,params):
+            result.append({**dict(row),"kind":kind})
+    rank={sport:i for i,sport in enumerate(SPORT_PRIORITIES)}
+    result.sort(key=lambda e:(rank.get(e["sport"],99),e["name"].casefold(),e["id"]))
+    return result
 
 
-def get_verified_id(db: sqlite3.Connection, team: sqlite3.Row) -> str | None:
-    rows=db.execute("""
-        SELECT external_id FROM team_external_ids
-        WHERE provider=? AND team_id=? AND sport=?
-    """,(PROVIDER,team["id"],team["sport"])).fetchall()
+def get_verified_id(db: sqlite3.Connection, team: dict) -> str | None:
+    if team["kind"]=="player":
+        table,identity="player_external_ids","player_id"
+    else:
+        table,identity="team_external_ids","team_id"
+    rows=db.execute(
+        f"SELECT external_id FROM {table} WHERE provider=? AND {identity}=? AND sport=?",
+        (PROVIDER,team["id"],team["sport"])
+    ).fetchall()
     return str(rows[0][0]) if len(rows)==1 else None
 
 
@@ -344,15 +366,15 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
              args: argparse.Namespace) -> int:
     start=datetime.now(timezone.utc)
     end=start+timedelta(days=args.days)
-    candidates=gap_teams(db,start,end,args.sports,args.team_id,args.team)
-    print("Known teams with no fixtures in next "+str(args.days)+
+    candidates=gap_entities(db,start,end,args.sports,args.team_id,args.player_id,args.team)
+    print("Known participants with no fixtures in next "+str(args.days)+
           " days: "+str(len(candidates)),flush=True)
     pending=0
     for team in candidates:
         checked=db.execute("""
-            SELECT checked_at,until_utc,state FROM sportsapi_schedule_checks
-            WHERE team_id=? AND provider=?
-        """,(team["id"],PROVIDER)).fetchone()
+            SELECT checked_at,until_utc,state FROM sportsapi_schedule_checks_v2
+            WHERE entity_kind=? AND entity_id=? AND provider=?
+        """,(team["kind"],team["id"],PROVIDER)).fetchone()
         if checked and not args.force:
             since=datetime.fromisoformat(checked["checked_at"])
             if ((start-since)<timedelta(hours=CHECK_TTL_HOURS) and
@@ -361,7 +383,7 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
         if pending>=args.max_teams:
             break
         pending+=1
-        print("  TEAM "+str(team["id"])+" "+team["sport"]+" / "+team["name"],flush=True)
+        print("  "+team["kind"].upper()+" "+str(team["id"])+" "+team["sport"]+" / "+team["name"],flush=True)
         if args.dry_run:
             continue
         if api is None or api.blocked or api.used>=api.budget:
@@ -372,14 +394,14 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
             break
         remote_id=get_verified_id(db,team)
         db.execute("""
-            INSERT INTO sportsapi_schedule_checks
-                (team_id,provider,checked_at,until_utc,remote_id,result_count,state)
-            VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(team_id,provider)
+            INSERT INTO sportsapi_schedule_checks_v2
+                (entity_kind,entity_id,provider,checked_at,until_utc,remote_id,result_count,state)
+            VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(entity_kind,entity_id,provider)
             DO UPDATE SET checked_at=excluded.checked_at,
               until_utc=excluded.until_utc,remote_id=excluded.remote_id,
               result_count=excluded.result_count,state=excluded.state
-        """,(team["id"],PROVIDER,utcnow(),end.isoformat(),remote_id,saved,state))
+        """,(team["kind"],team["id"],PROVIDER,utcnow(),end.isoformat(),remote_id,saved,state))
         db.commit()
         print("  "+state+": "+str(saved)+" fixtures, "+str(merged)+
               " cross-provider fixture matches verified",flush=True)
@@ -429,6 +451,7 @@ def main() -> int:
     gaps.add_argument("--sports",nargs="+",choices=list(SPORT_SLUGS),
                       default=list(SPORT_PRIORITIES))
     gaps.add_argument("--team-id",type=int)
+    gaps.add_argument("--player-id",type=int)
     gaps.add_argument("--team")
     gaps.add_argument("--dry-run",action="store_true")
     seed=sub.add_parser("seed")
