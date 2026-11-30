@@ -118,7 +118,8 @@ def feed_items(payload: bytes) -> list[dict]:
     return output
 
 
-def ingest_feed(db: sqlite3.Connection, source: sqlite3.Row, timeout: int) -> tuple[int, int]:
+def ingest_feed(db: sqlite3.Connection, source: sqlite3.Row, timeout: int,
+                since: str | None = None) -> tuple[int, int]:
     now = utcnow()
     url = source["feed_url"]
     domains = json.loads(source["allowed_domains"])
@@ -127,6 +128,8 @@ def ingest_feed(db: sqlite3.Connection, source: sqlite3.Row, timeout: int) -> tu
         payload, _, _ = request(url, timeout, max_bytes=3_000_000)
         items = feed_items(payload)
         for item in items:
+            if since and item["published_at"] and item["published_at"][:10] < since:
+                continue
             if not hostname_matches(item["url"], domains):
                 continue
             article_url = canonical_url(item["url"])
@@ -175,19 +178,22 @@ def ingest_feed(db: sqlite3.Connection, source: sqlite3.Row, timeout: int) -> tu
         return 0, 0
 
 
-def download_pending(db: sqlite3.Connection, limit: int, timeout: int) -> tuple[int, int]:
+def download_pending(db: sqlite3.Connection, limit: int, timeout: int,
+                     since: str | None = None) -> tuple[int, int]:
     rows = db.execute("""
         SELECT a.id,a.original_url,a.published_at,a.attempts,
                GROUP_CONCAT(s.allowed_domains, '|') AS domain_sets
         FROM news_articles a
         JOIN news_article_sources x ON x.article_id=a.id
         JOIN news_sources s ON s.id=x.source_id
-        WHERE a.download_status='pending' OR
-              (a.download_status='error' AND a.attempts<2)
+        WHERE (a.download_status='pending' OR
+              (a.download_status='error' AND a.attempts<2))
+          AND (? IS NULL OR a.published_at IS NULL OR
+               substr(a.published_at,1,10)>=?)
         GROUP BY a.id
         ORDER BY COALESCE(a.published_at,a.first_seen_at) DESC
         LIMIT ?
-    """, (limit,)).fetchall()
+    """, (since,since,limit)).fetchall()
     done = full = 0
     for row in rows:
         url = row["original_url"]
@@ -261,6 +267,8 @@ def select_sources(db: sqlite3.Connection, team: str | None,
 def run_sync(db: sqlite3.Connection, args: argparse.Namespace, team: str | None) -> None:
     sources = select_sources(db, team, all_sources=False)
     now = datetime.now(timezone.utc)
+    since = ((now - timedelta(days=args.days-1)).date().isoformat()
+             if args.days else None)
     requests = new = 0
     for source in sources:
         last = source["last_checked_at"]
@@ -271,12 +279,12 @@ def run_sync(db: sqlite3.Connection, args: argparse.Namespace, team: str | None)
                     continue
             except ValueError:
                 pass
-        found, inserted = ingest_feed(db, source, args.timeout)
+        found, inserted = ingest_feed(db, source, args.timeout, since)
         requests += 1
         new += inserted
         print("  FEED " + source["name"] + ": " + str(found) +
               " URLs / " + str(inserted) + " new", flush=True)
-    pages, full = download_pending(db, args.max_pages, args.timeout)
+    pages, full = download_pending(db, args.max_pages, args.timeout, since)
     print("SUMMARY: feed requests=" + str(requests) + ", new articles=" +
           str(new) + ", pages downloaded=" + str(pages) +
           ", readable pages=" + str(full))
@@ -292,6 +300,8 @@ def main() -> int:
         cmd.add_argument("--timeout", type=int, default=15)
         cmd.add_argument("--max-pages", type=int, default=40)
         cmd.add_argument("--min-hours", type=float, default=20)
+        cmd.add_argument("--days", type=int, default=None,
+                         help="Only ingest/download RSS entries from last N UTC days")
         cmd.add_argument("--force", action="store_true")
         if name == "refresh":
             cmd.add_argument("--team", required=True)
