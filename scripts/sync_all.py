@@ -32,7 +32,7 @@ def build_steps(start: date, days: int, news_days: int, news_pages: int,
     steps.append((
         "SportAPI.ai: 7-day football, hockey, basketball",
         ["scripts/sync_data.py","--provider","sportapi",
-         "--max-requests",str(days*3+1),"--delay","1.5",
+         "--max-requests",str(days*3+1),"--delay","7",
          "range","--from-date",start.isoformat(),"--days",str(days),
          "--sports","football","hockey","basketball"],False))
     steps.append((
@@ -60,6 +60,9 @@ def build_steps(start: date, days: int, news_days: int, news_pages: int,
         "Publisher RSS: "+str(news_days)+" days of news across configured sports",
         ["scripts/news_collector.py","sync",
          "--days",str(news_days),"--max-pages",str(news_pages)],False))
+    steps.append(("Actual 7-day/14-day coverage",[
+        "scripts/coverage_report.py","--from-date",start.isoformat(),
+        "--days",str(days),"--news-days",str(news_days)],False))
     steps.append(("Catalog statistics",["scripts/catalog.py","stats"],False))
     return steps
 
