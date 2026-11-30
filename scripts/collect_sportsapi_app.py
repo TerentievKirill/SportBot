@@ -344,22 +344,22 @@ def search_remote(db: sqlite3.Connection, api: Api,
 
 
 def check_team(db: sqlite3.Connection, api: Api, team: sqlite3.Row,
-               start: datetime, end: datetime) -> tuple[str,int,int]:
+               start: datetime, end: datetime) -> tuple[str,int,int,str | None]:
     remote_id=get_verified_id(db,team)
     if remote_id is None:
         remote_id=search_remote(db,api,team)
     if remote_id is None:
-        return ("failed" if api.blocked else "unresolved"),0,0
+        return ("failed" if api.blocked else "unresolved"),0,0,None
     payload=api.get(team["sport"],"/teams/"+remote_id+"/fixtures",
                     {"type":"upcoming","page":0},ttl_hours=8)
     if payload is None:
-        return "failed",0,0
+        return "failed",0,0,remote_id
     rows=payload.get("data") or []
     saved,merged=ingest(db,team["sport"],rows,start,end)
     # The searched name is merely a candidate until a fixture proves identity.
     confirmed=get_verified_id(db,team)==remote_id
     state="verified" if confirmed else "candidate_not_merged"
-    return state,saved,merged
+    return state,saved,merged,remote_id
 
 
 def run_gaps(db: sqlite3.Connection, api: Api | None,
@@ -389,10 +389,9 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
         if api is None or api.blocked or api.used>=api.budget:
             print("  STOP: request budget reached.",flush=True)
             break
-        state,saved,merged=check_team(db,api,team,start,end)
+        state,saved,merged,remote_id=check_team(db,api,team,start,end)
         if state in ("failed",) and (api.blocked or api.used>=api.budget):
             break
-        remote_id=get_verified_id(db,team)
         db.execute("""
             INSERT INTO sportsapi_schedule_checks_v2
                 (entity_kind,entity_id,provider,checked_at,until_utc,remote_id,result_count,state)
