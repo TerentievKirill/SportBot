@@ -1,11 +1,14 @@
 # Sports data API research
 
-Initial shortlist (2026-11-29). This is **not** a verified coverage matrix: we still need to test responses for the exact leagues, seasons and markets.
+Updated 2026-11-30. Provider coverage, accuracy and free quotas must be checked against real responses for the required competitions.
 
 | Provider | Sports | Candidate data | Trial / entry price | Main question | Status |
 |---|---|---|---|---|---|
 | [API-Sports](https://api-sports.io/) | Football, hockey, basketball, volleyball | Fixtures, results, standings; detailed statistics vary by sport/league | Free: 100 requests/day **per API**; Pro: football $19/mo, other three $15/mo each | Which requested leagues have lineups, player-level stats and historical fixtures? | **Probe first**; developer account for research → customer's own account before production |
-| [SportAPI.ai](https://sportapi.ai/docs) | Football, basketball, hockey | Calendars beyond API-Sports free three-day window; results and statistics | Free key: 1,000 requests/day, 7,000/month from Dec 2026 | Real coverage and date horizon for client's leagues; reconcile IDs with API-Sports | **Integration added**; developer key for research → customer key before release |\n| [SportsEvents24](https://sportsevents24.com/api) | Football, hockey, basketball, volleyball | Future fixtures up to 30 days, tournament catalog | Free beta: 100 requests/day/IP and 5,000 returned records/month/IP | Country/sport scoped pages; team IDs absent; UTC time confidence varies | **Importer added**; evaluate coverage and record quota |\n| [API-Tennis](https://api-tennis.com/) | Tennis (ATP/WTA, doubles) | Fixtures, players, H2H, rankings, odds | 14-day trial; Starter $40/mo | Can we join singles/doubles participation reliably by player ID? | To probe |
+| [SportAPI.ai](https://sportapi.ai/docs) | Football, basketball, hockey | Calendars beyond API-Sports free three-day window; results and statistics | Free key: reported 1,000 requests/day, 7,000/month | Real coverage and date horizon for client's leagues; reconcile IDs with API-Sports | **Integration added**; developer key for research → customer key before release |
+| [SportsAPI.app](https://sportsapi.app/) | Football, hockey, basketball, volleyball, tennis | Search teams/players, upcoming events per team, single-date fixtures | Free quota: confirm in account and response headers | Fill 14-day gaps only for known participants; verify identity by matching actual matches | **New on-demand importer** (`SPORTSAPI_APP_KEY`); separate from SportAPI.ai |
+| [SportsEvents24](https://sportsevents24.com/api) | Football, hockey, basketball, volleyball | Fixtures up to 30 days, tournament catalog | **Observed via `/account`: 500 rows/month/IP**, 100 requests/day/IP; monthly remaining 0 on 2026-11-30 | Country/sport scoped pages; no team IDs; real quota differs from public advertising | **Paused by default**; enable only after quota is available |
+| [API-Tennis](https://api-tennis.com/) | Tennis (ATP/WTA, doubles) | Fixtures, players, H2H, rankings, odds | Trial and prices require current confirmation | Can we join singles/doubles participation reliably by player ID? | Alternative source, not yet integrated |
 | [The Odds API](https://the-odds-api.com/) | Multiple sports | Pre-match odds, bookmakers, markets, historical snapshots (paid) | Free: 500 credits/mo; paid from $30/mo | Exact requested competitions, period markets and bookmaker coverage? | To probe |
 | [Sportmonks](https://www.sportmonks.com/football-api/) | Football | Fixtures, xG, lineups, injuries, statistics, odds | Published plans from €29/mo | Is its football depth materially better than API-Sports for our leagues? | Compare |
 | [Sportradar](https://developer.sportradar.com/) | Multiple sports, including tennis/hockey | Deep professional data feeds | Trials; production licensing varies | What is available in a trial and at what production price? | Optional |
@@ -35,7 +38,8 @@ Do not equate “league listed” with “full statistics available.” Report u
 
 ## First experiments
 
-1. Run `python scripts/discover_leagues.py --sport all` to get one `/leagues` catalog per sport. Results are cached locally: repeating the command spends **zero** API calls unless `--refresh` is used. Review candidates manually; these are not confirmed league IDs.\n2. Run the four-sport API-Sports fixture probe in `scripts/probe_api_sports.py` with a test API key and a chosen match date.
+1. Run `python scripts/discover_leagues.py --sport all` to get one `/leagues` catalog per sport. Results are cached locally: repeating the command spends **zero** API calls unless `--refresh` is used. Review candidates manually; these are not confirmed league IDs.
+2. Run the four-sport API-Sports fixture probe in `scripts/probe_api_sports.py` with a test API key and a chosen match date.
 3. Pick one event from each response; inspect its statistics and lineup endpoints according to each sport's API docs.
 4. Compare five sample reports manually against Flashscore.
 5. Separately probe tennis and odds once test keys are issued.
@@ -51,14 +55,40 @@ Do not equate “league listed” with “full statistics available.” Report u
 - [Stats Perform pricing FAQ](https://www.statsperform.com/faqs/stats-perform-faqs-pricing-licensing/)
 - [Livesport terms](https://www.livesport.eu/terms-of-use/en)
 
-## Multi-provider fixture and ID registry
+## Canonical database, IDs and schedules
 
-- `scripts/collect_sportapi.py` downloads future football/basketball/hockey calendars using `SPORTAPI_KEY` from `.env`.
-- `scripts/collect_sportsevents24.py` downloads selected country/sport or tournament calendars without a key; it respects pagination and local cache.
-- Both sources store their own event IDs in `external_matches`, **never** in the API-Sports `matches` table.
-- `scripts/reconcile_ids.py sync` builds `id_registry` for match, team and league source IDs. The `canonical_id` starts provider-specific.
-- `scripts/reconcile_ids.py suggest --sport football` creates pending match candidates by teams/time; no automatic merging.
-- `scripts/reconcile_ids.py link ...` requires explicit confirmation before two source IDs share a canonical ID.
-- `scripts/reconcile_ids.py export` writes `outputs/id_mapping.csv` locally (ignored by git).
-- SportsEvents24's public event response has tournament IDs and match IDs, **but no team IDs**. Do not fabricate such IDs.
+The live database schema is `docs/data_model_v2.md`. The older `scripts/reconcile_ids.py`
+describes an **obsolete schema** and should not be used on the current clean database.
+
+- `scripts/sync_data.py --provider sportapi` imports football, hockey and basketball calendars with `SPORTAPI_KEY` from `.env`.
+- `scripts/sync_data.py --provider api-sports` imports eligible API-Sports fixtures with `API_SPORTS_KEY`.
+- `scripts/collect_sportsevents24.py` imports SportsEvents24 data with provider IDs isolated; **default `sync_all.py` now skips this source** because the real free record quota is exhausted.
+- `scripts/collect_sportsapi_app.py` uses a **different provider**, SportsAPI.app, with `SPORTSAPI_APP_KEY` in the private `.env` file.
+- All provider IDs are in separate `*_external_ids` tables; canonical records use our own IDs (`teams`, `players`, `competitions`, `canonical_matches`). Raw API evidence is cached in `provider_payloads`.
+- SportsAPI.app only requests upcoming matches for **known teams/tennis players missing a fixture in the next 14 days**. It does not scan every team every day. The candidate list is limited to 10 entities per run and 20 HTTP calls by default; checks are cached for 12 hours.
+- An exact search result is **not** enough to merge teams: a unique existing match with the same sport, same named participants in the same order, and kickoff within 15 minutes is required. When confirmed, IDs for match, teams/players and identically named competition are attached to the original canonical entities. Otherwise the new record stays separate, marked as a candidate for review.
+- Tennis players have canonical IDs in `players`, not `teams`. A small one-day seed can discover initial tennis entrants; it does **not** guarantee ATP/WTA singles-only filtering or complete competition coverage.
+
+Start with dry-run (no external calls), then a small live run:
+
+```powershell
+python scripts/collect_sportsapi_app.py gaps --days 14 --dry-run --max-teams 5
+python scripts/collect_sportsapi_app.py --max-requests 6 gaps --days 14 --max-teams 3
+python scripts/catalog.py mappings --provider sportsapi_app
+python scripts/catalog.py teams --name Chelsea
+```
+
+For one known canonical team ID:
+
+```powershell
+python scripts/collect_sportsapi_app.py --max-requests 4 gaps --team-id 358 --days 14
+```
+
+When the catalog has no tennis players, optionally bootstrap a **small** date page:
+
+```powershell
+python scripts/collect_sportsapi_app.py --max-requests 1 seed --sport tennis --date 2026-12-05 --max-pages 1
+```
+
+The new source has not yet been tested with the user's live key in this environment. Verify real response shape, permissions, limits and team coverage on the first small run. After release, API accounts and keys should belong to the customer; no production key in Git.
 
