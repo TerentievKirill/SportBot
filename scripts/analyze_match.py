@@ -12,8 +12,6 @@ import os
 import re
 import sqlite3
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -202,27 +200,29 @@ def prompt_for_match(match: dict) -> list[dict]:
 
 def groq_request(key: str, model: str, messages: list[dict],
                  max_tokens: int, timeout: int) -> dict:
-    payload = {
-        "model": model, "messages": messages, "temperature": 0.2,
-        "max_completion_tokens": max_tokens,
-        "tools": [{"type": "browser_search"}], "tool_choice": "required",
-        "reasoning_effort": "low",
-    }
-    req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": "Bearer " + key,
-                 "Content-Type": "application/json"},
-        method="POST",
-    )
+    """Use the official Groq SDK (httpx transport), not Python urllib."""
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as exc:
-        body = exc.read(1500).decode("utf-8", errors="replace")
-        raise RuntimeError("Groq HTTP " + str(exc.code) + ": " + body) from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError("Groq connection failed: " + str(exc.reason)) from exc
+        from groq import Groq
+    except ImportError as exc:
+        raise RuntimeError(
+            "Groq SDK is missing. Install once: python -m pip install groq"
+        ) from exc
+    try:
+        client = Groq(api_key=key, timeout=timeout, max_retries=0)
+        response = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=0.2,
+            max_completion_tokens=max_tokens,
+            tools=[{"type": "browser_search"}],
+            tool_choice="required",
+            reasoning_effort="low",
+        )
+        return response.model_dump(mode="json")
+    except Exception as exc:
+        # SDK exceptions describe HTTP status and the provider's error body.
+        # No token or request headers are included.
+        raise RuntimeError("Groq request failed: " + str(exc)) from exc
 
 
 def source_check(text: str) -> list[dict]:
