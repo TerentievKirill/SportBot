@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -69,6 +70,11 @@ def build_steps(start: date, days: int, news_days: int, news_pages: int,
 
 
 def main() -> int:
+    # Windows default code pages may not encode foreign sports names.
+    if hasattr(sys.stdout,"reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    if hasattr(sys.stderr,"reconfigure"):
+        sys.stderr.reconfigure(errors="backslashreplace")
     p=argparse.ArgumentParser(description="Controlled all-sports collection experiment")
     p.add_argument("--from-date",default=date.today().isoformat())
     p.add_argument("--days",type=int,default=7)
@@ -118,7 +124,8 @@ def main() -> int:
         output_parts=[]
         with subprocess.Popen(command,cwd=ROOT,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,text=True,
-                              errors="replace",bufsize=1) as proc:
+                              encoding="utf-8",errors="replace",bufsize=1,
+                              env={**os.environ,"PYTHONIOENCODING":"utf-8:replace"}) as proc:
             assert proc.stdout is not None
             for line in proc.stdout:
                 print(line,end="",flush=True)
