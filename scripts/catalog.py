@@ -48,6 +48,10 @@ def main() -> int:
     matches.add_argument("--team",default="")
     matches.add_argument("--sport",default="")
     matches.add_argument("--limit",type=int,default=30)
+    mappings=sub.add_parser("mappings",help="Verified cross-provider entity ID mappings")
+    mappings.add_argument("--sport",default="")
+    mappings.add_argument("--provider",default="")
+    mappings.add_argument("--limit",type=int,default=30)
     match=sub.add_parser("match")
     match.add_argument("--provider",required=True)
     match.add_argument("--sport",required=True)
@@ -118,6 +122,30 @@ def main() -> int:
             params.append(max(1,args.limit))
             print(json.dumps([dict(r) for r in db.execute(sql,params)],
                              ensure_ascii=False,indent=2))
+        elif args.action=="mappings":
+            report={}
+            kinds=(
+                ("teams","teams","team_external_ids","team_id"),
+                ("players","players","player_external_ids","player_id"),
+                ("competitions","competitions","competition_external_ids","competition_id"),
+                ("matches","canonical_matches","match_external_ids","match_id"),
+            )
+            for kind,table,external,foreign in kinds:
+                sql=f"""SELECT e.id,e.sport,
+                           {"e.name" if kind!='matches' else "e.kickoff_utc"} AS name,
+                           GROUP_CONCAT(x.provider || ':' || x.external_id, ', ') AS external_ids
+                           FROM {table} e JOIN {external} x ON x.{foreign}=e.id
+                           WHERE 1=1"""
+                params=[]
+                if args.sport:
+                    sql+=" AND e.sport=?";params.append(args.sport)
+                sql+=" GROUP BY e.id HAVING COUNT(DISTINCT x.provider)>1"
+                if args.provider:
+                    sql+=" AND SUM(CASE WHEN x.provider=? THEN 1 ELSE 0 END)>0"
+                    params.append(args.provider)
+                sql+=" ORDER BY e.id LIMIT ?";params.append(max(1,args.limit))
+                report[kind]=[dict(row) for row in db.execute(sql,params)]
+            print(json.dumps(report,ensure_ascii=False,indent=2))
         elif args.action=="match":
             print(json.dumps(related_news_for_fixture(db,args.provider,args.sport,args.id),
                              ensure_ascii=False,indent=2))
