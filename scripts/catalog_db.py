@@ -356,6 +356,31 @@ def merge_teams(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
     db.execute("DELETE FROM teams WHERE id=?",(remove_id,))
 
 
+
+def merge_players(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
+    """Explicitly merge two verified identities of the same tennis competitor."""
+    if keep_id == remove_id:
+        return
+    rows=db.execute(
+        "SELECT id,sport FROM players WHERE id IN (?,?)",(keep_id,remove_id)
+    ).fetchall()
+    if len(rows)!=2 or rows[0]["sport"]!=rows[1]["sport"]:
+        raise ValueError("Both players must exist and belong to the same sport")
+    db.execute("UPDATE player_external_ids SET player_id=? WHERE player_id=?",
+               (keep_id,remove_id))
+    db.execute("UPDATE match_participants SET player_id=? WHERE player_id=?",
+               (keep_id,remove_id))
+    db.execute("""
+        INSERT OR IGNORE INTO team_rosters
+            (team_id,player_id,valid_from,valid_to,provider)
+        SELECT team_id,?,valid_from,valid_to,provider
+        FROM team_rosters WHERE player_id=?
+    """,(keep_id,remove_id))
+    db.execute("DELETE FROM team_rosters WHERE player_id=?",(remove_id,))
+    db.execute("DELETE FROM players WHERE id=?",(remove_id,))
+
+
+
 def link_article_mentions(db: sqlite3.Connection, article_id: int,
                           title: str | None, description: str | None,
                           sport: str, source_team: str | None = None) -> int:
