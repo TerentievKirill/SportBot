@@ -29,8 +29,10 @@ def search(db: sqlite3.Connection, team: str, sport: str | None,
     text=ALIASES.get(team.casefold(),team)
     sql="""SELECT m.id,m.sport,m.kickoff_utc,m.status,c.name AS competition,
             MAX(CASE WHEN p.position=1 THEN COALESCE(t.name,pl.name) END) AS home,
-            MAX(CASE WHEN p.position=2 THEN COALESCE(t.name,pl.name) END) AS away
+            MAX(CASE WHEN p.position=2 THEN COALESCE(t.name,pl.name) END) AS away,
+            GROUP_CONCAT(DISTINCT x.provider || ':' || x.external_id) AS external_ids
             FROM canonical_matches m
+            LEFT JOIN match_external_ids x ON x.match_id=m.id
             LEFT JOIN competitions c ON c.id=m.competition_id
             LEFT JOIN match_participants p ON p.match_id=m.id
             LEFT JOIN teams t ON t.id=p.team_id
@@ -48,6 +50,14 @@ def search(db: sqlite3.Connection, team: str, sport: str | None,
 
 def build_card(db: sqlite3.Connection, provider: str, sport: str,
                fixture_id: str) -> dict:
+    if provider == "canonical":
+        mapping=db.execute("""
+            SELECT provider,external_id FROM match_external_ids
+            WHERE match_id=? AND sport=? ORDER BY provider LIMIT 1
+        """,(str(fixture_id),sport)).fetchone()
+        if not mapping:
+            raise ValueError("Canonical match not found: "+str(fixture_id))
+        provider,fixture_id=mapping["provider"],mapping["external_id"]
     row=db.execute("""
         SELECT m.id,m.sport,m.kickoff_utc,m.status,c.name AS competition,
             MAX(CASE WHEN p.position=1 THEN COALESCE(t.name,pl.name) END) AS home,
@@ -96,7 +106,7 @@ def main() -> int:
     search_cmd.add_argument("--sport")
     search_cmd.add_argument("--limit",type=int,default=30)
     card_cmd=sub.add_parser("card")
-    card_cmd.add_argument("--source",choices=["sportapi","api-sports","sportsevents24"],
+    card_cmd.add_argument("--source",choices=["canonical","sportapi","api-sports","sportsevents24"],
                           default="sportapi")
     card_cmd.add_argument("--sport",required=True)
     card_cmd.add_argument("--id",required=True)
