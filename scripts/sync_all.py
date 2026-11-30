@@ -97,11 +97,18 @@ def main() -> int:
         if is_se24 and stop_se24:
             results.append({"step":label,"status":"skipped_after_provider_error"})
             continue
-        proc=subprocess.run(command,cwd=ROOT,check=False)
+        proc=subprocess.run(command,cwd=ROOT,check=False,
+                            capture_output=True,text=True,errors="replace")
+        if proc.stdout:
+            print(proc.stdout,end="",flush=True)
+        if proc.stderr:
+            print(proc.stderr,end="",file=sys.stderr,flush=True)
         results.append({"step":label,"exit_code":proc.returncode})
         if is_se24 and proc.returncode:
-            stop_se24=True
-            print("  Stopping SportsEvents24 country iteration after error.",flush=True)
+            message=(proc.stdout+" "+proc.stderr).lower()
+            if any(token in message for token in ("http 429","http 403","http 401")):
+                stop_se24=True
+                print("  Stopping SportsEvents24 after quota/auth error.",flush=True)
     if args.dry_run:
         print("\nDry-run only: no API calls or database changes.")
         return 0
