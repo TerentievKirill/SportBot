@@ -1,0 +1,106 @@
+{
+  "comment": "All sources are ingested without sports analysis or relevance judgments. Team feeds are for higher recall; global feeds are archived without filtering.",
+  "feeds": [
+    {
+      "name": "BBC Football",
+      "url": "https://feeds.bbci.co.uk/sport/football/rss.xml",
+      "sport": "football",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Premier League",
+      "url": "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",
+      "sport": "football",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "Sky Sports Football",
+      "url": "https://www.skysports.com/rss/11095",
+      "sport": "football",
+      "domains": [
+        "skysports.com"
+      ]
+    },
+    {
+      "name": "ESPN Football",
+      "url": "https://www.espn.com/espn/rss/soccer/news",
+      "sport": "football",
+      "domains": [
+        "espn.com"
+      ]
+    },
+    {
+      "name": "Guardian Football",
+      "url": "https://www.theguardian.com/football/rss",
+      "sport": "football",
+      "domains": [
+        "theguardian.com"
+      ]
+    },
+    {
+      "name": "BBC Chelsea",
+      "url": "https://feeds.bbci.co.uk/sport/football/teams/chelsea/rss.xml",
+      "sport": "football",
+      "team": "Chelsea",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Liverpool",
+      "url": "https://feeds.bbci.co.uk/sport/football/teams/liverpool/rss.xml",
+      "sport": "football",
+      "team": "Liverpool",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Arsenal",
+      "url": "https://feeds.bbci.co.uk/sport/football/teams/arsenal/rss.xml",
+      "sport": "football",
+      "team": "Arsenal",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Manchester City",
+      "url": "https://feeds.bbci.co.uk/sport/football/teams/manchester-city/rss.xml",
+      "sport": "football",
+      "team": "Manchester City",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Manchester United",
+      "url": "https://feeds.bbci.co.uk/sport/football/teams/manchester-united/rss.xml",
+      "sport": "football",
+      "team": "Manchester United",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    },
+    {
+      "name": "BBC Tennis",
+      "url": "https://feeds.bbci.co.uk/sport/tennis/rss.xml",
+      "sport": "tennis",
+      "domains": [
+        "bbc.co.uk",
+        "bbc.com"
+      ]
+    }
+  ]
+}
