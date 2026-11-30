@@ -22,11 +22,12 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from catalog_db import ensure_news_ai_screenings
 from probe_api_sports import load_local_env
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODELS = ("openai/gpt-oss-20b", "openai/gpt-oss-120b")
+DEFAULT_MODELS = ("openai/gpt-oss-20b",)
 PRICES_USD_PER_M = {
     "openai/gpt-oss-20b": (0.075, 0.30),
     "openai/gpt-oss-120b": (0.15, 0.60),
@@ -175,19 +176,21 @@ def screen_one_model(client, model: str, messages: list[dict]) -> dict:
 def sample_review(articles: list[dict], model_results: dict,
                   count: int = 10) -> dict:
     """Deterministic examples for a quick manual relevance check."""
-    if len(model_results) < 2:
-        return {}
     names = list(model_results)
     first = {c["id"] for c in model_results[names[0]]["candidates"]}
-    second = {c["id"] for c in model_results[names[1]]["candidates"]}
     all_ids = {a["id"] for a in articles}
-    groups = {
-        "both_selected": first & second,
-        "both_rejected": all_ids - first - second -
-                         set(model_results[names[0]]["uncertain_ids"]) -
-                         set(model_results[names[1]]["uncertain_ids"]),
-        "disagreements": first ^ second,
-    }
+    if len(names)==1:
+        groups={"selected":first,
+                "rejected":all_ids-first-set(model_results[names[0]]["uncertain_ids"])}
+    else:
+        second = {c["id"] for c in model_results[names[1]]["candidates"]}
+        groups = {
+            "both_selected": first & second,
+            "both_rejected": all_ids - first - second -
+                             set(model_results[names[0]]["uncertain_ids"]) -
+                             set(model_results[names[1]]["uncertain_ids"]),
+            "disagreements": first ^ second,
+        }
     by_id = {article["id"]: article for article in articles}
     rng = random.Random(42)
     return {name: [
@@ -195,6 +198,40 @@ def sample_review(articles: list[dict], model_results: dict,
          "url": by_id[id_]["canonical_url"]}
         for id_ in rng.sample(sorted(ids), min(count, len(ids)))
     ] for name, ids in groups.items()}
+
+
+def persist_screenings(db: sqlite3.Connection, team: str,
+                       articles: list[dict], model_results: dict) -> int:
+    """Save IDs and classifications; original news_articles stay untouched."""
+    ensure_news_ai_screenings(db)  # Migration for databases created before this table.
+    checked_at = datetime.now(timezone.utc).isoformat()
+    count = 0
+    with db:
+        for model, classified in model_results.items():
+            selected = {item["id"]: item for item in classified["candidates"]}
+            uncertain = set(classified["uncertain_ids"])
+            for article in articles:
+                article_id = article["id"]
+                item = selected.get(article_id)
+                decision = "selected" if item else (
+                    "uncertain" if article_id in uncertain else "rejected")
+                db.execute("""
+                    INSERT INTO news_ai_screenings
+                        (article_id,team,model,decision,category,reason_ru,
+                         prompt_version,screened_at)
+                    VALUES(?,?,?,?,?,?,?,?)
+                    ON CONFLICT(article_id,team,model) DO UPDATE SET
+                        decision=excluded.decision,
+                        category=excluded.category,
+                        reason_ru=excluded.reason_ru,
+                        prompt_version=excluded.prompt_version,
+                        screened_at=excluded.screened_at
+                """, (article_id, team, model, decision,
+                      item["category"] if item else None,
+                      item["reason_ru"] if item else None,
+                      PROMPT_VERSION, checked_at))
+                count += 1
+    return count
 
 
 def main() -> int:
@@ -293,6 +330,10 @@ def main() -> int:
                             "_comparison.json")
     result_path.write_text(json.dumps(report, ensure_ascii=False, indent=2),
                            encoding="utf-8")
+    with sqlite3.connect(args.db) as writable:
+        writable.execute("PRAGMA foreign_keys=ON")
+        saved_count = persist_screenings(writable, args.team, articles, model_results)
+    print(f"Saved {saved_count} article decisions in SQLite news_ai_screenings")
     for group, items in review.items():
         print(f"\nREVIEW {group} ({len(items)} examples)")
         for item in items:
