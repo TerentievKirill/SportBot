@@ -119,6 +119,7 @@ def build_messages(team: str, articles: list[dict]) -> list[dict]:
 def validate_response(result: dict, articles: list[dict]) -> dict:
     """Reject any hallucinated or duplicated IDs before scoring results."""
     valid_ids = {article["id"] for article in articles}
+    by_id = {article["id"]: article for article in articles}
     seen = set()
     candidates = []
     invalid_ids = []
@@ -127,7 +128,9 @@ def validate_response(result: dict, articles: list[dict]) -> dict:
         if id_ not in valid_ids or id_ in seen:
             invalid_ids.append(id_)
             continue
-        candidates.append(candidate)
+        candidates.append({**candidate,
+                           "title": by_id[id_]["title"],
+                           "url": by_id[id_]["canonical_url"]})
         seen.add(id_)
     uncertain = []
     for id_ in result.get("uncertain_ids", []):
@@ -137,6 +140,10 @@ def validate_response(result: dict, articles: list[dict]) -> dict:
         uncertain.append(id_)
         seen.add(id_)
     return {"candidates": candidates, "uncertain_ids": uncertain,
+            "uncertain_articles": [{"id": id_,
+                                    "title": by_id[id_]["title"],
+                                    "url": by_id[id_]["canonical_url"]}
+                                   for id_ in uncertain],
             "excluded_ids": sorted(valid_ids - seen),
             "invalid_or_duplicate_ids": invalid_ids}
 
