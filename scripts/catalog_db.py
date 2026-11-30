@@ -194,7 +194,9 @@ def upsert_match(db: sqlite3.Connection, *, provider: str, sport: str,
                  external_id: str | int, kickoff: str | None,
                  status: str | None, competition_id: int | None,
                  home_team_id: int | None, away_team_id: int | None,
-                 season: str | None = None) -> int:
+                 season: str | None = None,
+                 home_player_id: int | None = None,
+                 away_player_id: int | None = None) -> int:
     external_id = str(external_id)
     row = db.execute(
         "SELECT match_id FROM match_external_ids "
@@ -226,17 +228,22 @@ def upsert_match(db: sqlite3.Connection, *, provider: str, sport: str,
             INSERT INTO match_external_ids(match_id,provider,sport,external_id)
             VALUES(?,?,?,?)
         """,(match_id,provider,sport,external_id))
-    for position,role,team_id in ((1,"home",home_team_id),(2,"away",away_team_id)):
-        if team_id is None:
+    participants = (
+        ((1,"player1",None,home_player_id),(2,"player2",None,away_player_id))
+        if sport == "tennis" else
+        ((1,"home",home_team_id,None),(2,"away",away_team_id,None))
+    )
+    for position,role,team_id,player_id in participants:
+        if team_id is None and player_id is None:
             db.execute("DELETE FROM match_participants WHERE match_id=? AND position=?",
                        (match_id,position))
         else:
             db.execute("""
-                INSERT INTO match_participants(match_id,position,role,team_id)
-                VALUES(?,?,?,?)
+                INSERT INTO match_participants(match_id,position,role,team_id,player_id)
+                VALUES(?,?,?,?,?)
                 ON CONFLICT(match_id,position) DO UPDATE SET
-                  role=excluded.role,team_id=excluded.team_id,player_id=NULL
-            """,(match_id,position,role,team_id))
+                  role=excluded.role,team_id=excluded.team_id,player_id=excluded.player_id
+            """,(match_id,position,role,team_id,player_id))
     return match_id
 
 
@@ -249,11 +256,18 @@ def import_fixture(db: sqlite3.Connection, *, provider: str, sport: str,
     """One transaction can call this repeatedly before committing."""
     init_catalog(db)
     comp_id = resolve_competition(db,sport,provider,league_id,league_name)
-    home_team = resolve_team(db,sport,provider,home_id,home_name)
-    away_team = resolve_team(db,sport,provider,away_id,away_name)
+    if sport == "tennis":
+        home_team = away_team = None
+        player1 = resolve_player(db,sport,provider,home_id,home_name)
+        player2 = resolve_player(db,sport,provider,away_id,away_name)
+    else:
+        home_team = resolve_team(db,sport,provider,home_id,home_name)
+        away_team = resolve_team(db,sport,provider,away_id,away_name)
+        player1 = player2 = None
     return upsert_match(db,provider=provider,sport=sport,external_id=fixture_id,
                         kickoff=kickoff,status=status,competition_id=comp_id,
-                        home_team_id=home_team,away_team_id=away_team,season=season)
+                        home_team_id=home_team,away_team_id=away_team,season=season,
+                        home_player_id=player1,away_player_id=player2)
 
 
 def merge_teams(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
