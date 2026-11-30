@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""One controlled multi-source research sweep: 7-day schedule + 14-day news.
+
+Defaults cover all currently supported sports and the client's main countries.
+Does not claim tennis schedule coverage: there is no connected tennis API yet.
+Use --dry-run to see exact requests before spending quota.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import date,timedelta
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+
+COUNTRIES = {
+    "football": ["GB","DE","ES","IT","NL","FR","PT","TR","SA","RU","CH","US"],
+    "hockey": ["US","RU"],
+    "basketball": ["US","ES","IT","RU","TR","FR","AU"],
+    "volleyball": ["RU","PL","DE","TR","BR","AR","JP","KR","FR","ES"],
+}
+
+
+def build_steps(start: date, days: int, news_days: int, news_pages: int,
+                se24_limit: int, skip_se24: bool) -> list[tuple[str,list[str],bool]]:
+    until=start+timedelta(days=days)
+    end=until.isoformat()
+    steps: list[tuple[str,list[str],bool]] = []
+    steps.append((
+        "SportAPI.ai: 7-day football, hockey, basketball",
+        ["scripts/sync_data.py","--provider","sportapi",
+         "--max-requests",str(days*3+1),"--delay","1.5",
+         "range","--from-date",start.isoformat(),"--days",str(days),
+         "--sports","football","hockey","basketball"],False))
+    steps.append((
+        "API-Sports: daily football, hockey, basketball, volleyball",
+        ["scripts/sync_data.py","--provider","api-sports",
+         "--max-requests","4","--delay","7","day",
+         "--date",start.isoformat(),"--sports",
+         "football","hockey","basketball","volleyball"],False))
+    if not skip_se24:
+        selected=0
+        for sport,countries in COUNTRIES.items():
+            for country in countries:
+                if selected>=se24_limit:
+                    break
+                steps.append((
+                    "SportsEvents24: "+sport+" / "+country,
+                    ["scripts/collect_sportsevents24.py","events",
+                     "--country",country,"--sport",sport,
+                     "--from-date",start.isoformat(),"--to-date",end,
+                     "--max-pages","1"],True))
+                selected+=1
+            if selected>=se24_limit:
+                break
+    steps.append((
+        "Publisher RSS: "+str(news_days)+" days of news across configured sports",
+        ["scripts/news_collector.py","sync",
+         "--days",str(news_days),"--max-pages",str(news_pages)],False))
+    steps.append(("Catalog statistics",["scripts/catalog.py","stats"],False))
+    return steps
+
+
+def main() -> int:
+    p=argparse.ArgumentParser(description="Controlled all-sports collection experiment")
+    p.add_argument("--from-date",default=date.today().isoformat())
+    p.add_argument("--days",type=int,default=7)
+    p.add_argument("--news-days",type=int,default=14)
+    p.add_argument("--news-pages",type=int,default=80)
+    p.add_argument("--se24-limit",type=int,default=31,
+                   help="SportsEvents24 requests, max 31 countries/sport combinations")
+    p.add_argument("--skip-se24",action="store_true")
+    p.add_argument("--dry-run",action="store_true")
+    args=p.parse_args()
+    if not 1<=args.days<=14 or not 1<=args.news_days<=90:
+        p.error("--days must be 1..14 and --news-days must be 1..90")
+    if not 0<=args.se24_limit<=31 or args.news_pages<0:
+        p.error("Invalid request limits")
+    start=date.fromisoformat(args.from_date)
+    steps=build_steps(start,args.days,args.news_days,args.news_pages,
+                      args.se24_limit,args.skip_se24)
+    print("Date range: "+str(start)+" through "+str(start+timedelta(days=args.days-1)))
+    print("News lookback: "+str(args.news_days)+" days")
+    print("Total subprocess steps: "+str(len(steps)))
+    print("Known gap: tennis schedule has no connected provider.")
+    results=[]
+    stop_se24=False
+    for i,(label,argv,is_se24) in enumerate(steps,1):
+        command=[sys.executable,str(ROOT/argv[0]),*argv[1:]]
+        print("\n["+str(i)+"/"+str(len(steps))+"] "+label,flush=True)
+        if args.dry_run:
+            print("  "+subprocess.list2cmdline(command),flush=True)
+            continue
+        if is_se24 and stop_se24:
+            results.append({"step":label,"status":"skipped_after_provider_error"})
+            continue
+        proc=subprocess.run(command,cwd=ROOT,check=False)
+        results.append({"step":label,"exit_code":proc.returncode})
+        if is_se24 and proc.returncode:
+            stop_se24=True
+            print("  Stopping SportsEvents24 country iteration after error.",flush=True)
+    if args.dry_run:
+        print("\nDry-run only: no API calls or database changes.")
+        return 0
+    path=ROOT/"outputs"/"all_sports_sync_report.json"
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps({
+        "from_date":start.isoformat(),"days":args.days,
+        "news_days":args.news_days,"results":results,
+        "known_gaps":["Tennis schedule not connected",
+                      "SportsEvents24 results can be truncated at 100 per country",
+                      "RSS may not contain full 14-day archive"],
+    },ensure_ascii=False,indent=2),encoding="utf-8")
+    print("\nReport saved: "+str(path))
+    failed=[r for r in results if r.get("exit_code",0)!=0]
+    print("Subprocess errors: "+str(len(failed)))
+    return 1 if failed else 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
