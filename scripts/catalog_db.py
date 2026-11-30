@@ -3,7 +3,7 @@
 
 Provider IDs are external references. A guessed name match never silently
 joins two providers' teams. Use explicit linking when equivalence is verified.
-Existing historical API tables can coexist during the transition.
+Fresh schema: no previous collector tables are needed.
 """
 from __future__ import annotations
 import json
