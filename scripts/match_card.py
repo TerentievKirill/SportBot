@@ -269,6 +269,8 @@ def card(db: sqlite3.Connection,sport: str,match_id: int) -> dict:
     }
 
 
+from catalog_db import related_news_for_fixture
+
 def main() -> int:
     p=argparse.ArgumentParser(description="Offline team search and match cards")
     p.add_argument("--db",default=str(DB_DEFAULT),help="SQLite database from collect_sports.py")
@@ -377,6 +379,10 @@ def main() -> int:
                     ])
             else:
                 result=card(db,args.sport,args.id)
+            canonical=related_news_for_fixture(
+                db,args.source,args.sport,args.id)
+            if canonical is not None:
+                result["catalog_links"]=canonical
             out=Path(args.output_dir)/f"{args.source}_{args.sport}_{args.id}.json"
             dump_dir=out.parent
             dump_dir.mkdir(parents=True,exist_ok=True)
