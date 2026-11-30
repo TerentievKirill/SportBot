@@ -90,7 +90,7 @@ def parse_sportapi(sport: str, item: dict) -> dict | None:
         status = status.get("short") or status.get("name")
     return {
         "provider": "sportapi", "sport": sport, "fixture_id": match_id,
-        "kickoff": item.get("kickoff_utc") or item.get("datetime") or item.get("date"),
+        "kickoff": item.get("start") or item.get("kickoff_utc") or item.get("datetime") or item.get("date"),
         "status": str(status) if status is not None else None,
         "league_id": flatten_id(league), "league_name": flatten_name(league),
         "home_id": flatten_id(home), "home_name": flatten_name(home),
