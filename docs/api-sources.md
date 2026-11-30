@@ -69,6 +69,24 @@ describes an **obsolete schema** and should not be used on the current clean dat
 - An exact search result is **not** enough to merge teams: a unique existing match with the same sport, same named participants in the same order, and kickoff within 15 minutes is required. When confirmed, IDs for match, teams/players and identically named competition are attached to the original canonical entities. Otherwise the new record stays separate, marked as a candidate for review.
 - Tennis players have canonical IDs in `players`, not `teams`. A small one-day seed can discover initial tennis entrants; it does **not** guarantee ATP/WTA singles-only filtering or complete competition coverage.
 
+### Full 14-day schedule and news sweep
+
+To fill the database broadly instead of asking each team separately, use the compact SportsAPI.app endpoint `GET /v2/fixtures/summary`. One page includes up to **50 leagues** and enough fields for our schedule catalog. Pagination can require several pages per sport/date; one page is **not** necessarily a complete calendar. The collector fetches page 0 for every sport/date first, then uses remaining quota for subsequent pages. Results, including page-level `complete` flags, are exported to `outputs/sportsapi_backfill_report.json`.
+
+```powershell
+python scripts/fill_database.py --dry-run
+python scripts/fill_database.py --max-requests 90 --reserve-requests 5
+```
+
+This sequence does **not** reset or delete database data. It:
+
+1. Uses at most 90 SportsAPI.app calls to cover 14 days across football, hockey, basketball, volleyball and tennis, leaving at least 5 requests if the remaining quota header permits. API requests are spaced seven seconds apart.
+2. Collects configured publisher RSS feeds and downloads up to 500 pending article pages from the last 14 days (separate HTTP requests, not counted in the sports API quota). Blocked publishers remain explicitly unavailable.
+3. Writes `outputs/coverage_report.json` and ten reproducible random fixtures (up to two per sport) to `outputs/schedule_samples.json` for independent comparison.
+4. Prints canonical database statistics.
+
+Repeat runs reuse cached API responses; when cache expires, fresh calls may be consumed. For the current 95-request allowance, avoid running separate `gaps`/`seed` calls before the bulk sweep. The run can take over ten minutes; it streams progress for each sport/day and each publisher article. Incomplete day/sport combinations remain marked **partial**, not falsely reported as fully covered.
+
 Start with dry-run (no external calls), then a small live run:
 
 ```powershell
