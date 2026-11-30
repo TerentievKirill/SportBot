@@ -26,7 +26,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from collect_news import ArticleParser, normalize_date, request
+from news_http import ArticleParser, normalize_date, request
 from catalog_db import init_catalog, link_article_mentions
 
 ROOT = Path(__file__).resolve().parent.parent
