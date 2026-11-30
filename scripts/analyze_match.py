@@ -16,10 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from match_card import (
-    DB_DEFAULT, ROOT, attach_sportapi_history_stats, open_db,
-    sportapi_detail, sportapi_last4, team_matches,
-)
+from match_card import DB as DB_DEFAULT, ROOT, build_card, open_db, search
+
 
 TRUSTED_DOMAINS = (
     "chelseafc.com", "liverpoolfc.com", "premierleague.com",
@@ -81,88 +79,48 @@ def summarize_games(games: list[dict], team_name: str) -> list[dict]:
     return result
 
 
-def find_match(db: sqlite3.Connection, fixture_id: str | None, team: str | None) -> dict:
-    available = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_matches'"
-    ).fetchone()
-    if not available:
-        raise ValueError("No external_matches table. First collect SportAPI match schedule.")
+def list_matches(db: sqlite3.Connection, team: str, limit: int) -> list[dict]:
+    items = search(db,team,"football",limit)
+    result=[]
+    for item in items:
+        row=db.execute("""
+            SELECT external_id FROM match_external_ids
+            WHERE match_id=? AND provider='sportapi'
+        """,(item["id"],)).fetchone()
+        if row:
+            result.append({"source_id":row["external_id"],**item})
+    return result
+
+
+def find_match(db: sqlite3.Connection, fixture_id: str | None,
+               team: str | None) -> dict:
     if fixture_id:
-        row = db.execute(
-            "SELECT * FROM external_matches WHERE source='sportapi' "
-            "AND sport='football' AND source_id=?", (fixture_id,)
-        ).fetchone()
-        if not row:
-            raise ValueError("SportAPI football fixture not found in SQLite: " + fixture_id)
-        return dict(row)
-    rows = db.execute(
-        "SELECT * FROM external_matches WHERE source='sportapi' AND sport='football' "
-        "ORDER BY date_utc DESC LIMIT 3000"
-    ).fetchall()
-    matches = [dict(r) for r in rows if not team or
-               team_matches(r["home_name"] or "", team) or
-               team_matches(r["away_name"] or "", team)]
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    matches.sort(key=lambda r: (r["date_utc"] or "") < now)
+        found=db.execute("""
+            SELECT 1 FROM match_external_ids
+            WHERE provider='sportapi' AND sport='football' AND external_id=?
+        """,(str(fixture_id),)).fetchone()
+        if not found:
+            raise ValueError("Fixture not found in canonical SportBot DB")
+        return {"source_id":str(fixture_id)}
+    matches=list_matches(db,team or "Chelsea",20)
     if not matches:
-        raise ValueError("No matching match in local schedule; sync SportAPI first.")
+        raise ValueError("No SportAPI fixture for that team in SQLite")
     return matches[0]
 
 
-def list_matches(db: sqlite3.Connection, team: str, limit: int) -> list[dict]:
-    rows = db.execute(
-        "SELECT source_id, date_utc, league_name, home_name, away_name, status "
-        "FROM external_matches WHERE source='sportapi' AND sport='football' "
-        "ORDER BY date_utc DESC LIMIT 5000"
-    ).fetchall()
-    found = [dict(r) for r in rows if
-             team_matches(r["home_name"] or "", team) or
-             team_matches(r["away_name"] or "", team)]
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    upcoming = sorted((r for r in found if (r["date_utc"] or "") >= now),
-                      key=lambda r: r["date_utc"])
-    past = sorted((r for r in found if (r["date_utc"] or "") < now),
-                  key=lambda r: r["date_utc"], reverse=True)
-    return (upcoming + past)[:limit]
-
-
 def compact_match(db: sqlite3.Connection, row: dict) -> dict:
-    fixture_id = int(row["source_id"])
-    detail = sportapi_detail(db, fixture_id, row["home_source_id"],
-                             row["away_source_id"], row["league_source_id"])
-    home = (detail.get("home_team") or {}).get("data")
-    away = (detail.get("away_team") or {}).get("data")
-    home_games = sportapi_last4(home, row["date_utc"])
-    away_games = sportapi_last4(away, row["date_utc"])
-    home_count = attach_sportapi_history_stats(db, home_games)
-    away_count = attach_sportapi_history_stats(db, away_games)
-    standings = (detail.get("standings") or {}).get("data")
-    # Cap standing context; table may be nested under 'data' or 'groups'.
-    table = None
-    if isinstance(standings, dict):
-        table = slim_stats(standings.get("data") or standings.get("groups"))
-    result = {
-        "source": "SportAPI.ai", "sport": "football",
-        "fixture_id": fixture_id, "competition": row["league_name"],
-        "kickoff_utc": row["date_utc"], "status": row["status"],
-        "home": row["home_name"], "away": row["away_name"],
-        "home_last4": summarize_games(home_games, row["home_name"]),
-        "away_last4": summarize_games(away_games, row["away_name"]),
-        "standings": table,
-        "coverage": {
-            "fixture_details_cached": "fixture" in detail,
-            "home_last4_games": len(home_games),
-            "away_last4_games": len(away_games),
-            "home_games_with_statistics": home_count,
-            "away_games_with_statistics": away_count,
-            "standings_cached": bool(standings),
-            "injuries_verified": False,
-            "odds_verified": False,
-        },
-        "data_note": "Historical information is from the local cache. "
-                     "Missing statistics and injuries must not be invented.",
+    card=build_card(db,"sportapi","football",str(row["source_id"]))
+    return {
+        "source":"SportAPI.ai","sport":"football",
+        "fixture_id":str(row["source_id"]),
+        "kickoff_utc":card["kickoff_utc"],
+        "competition":card["competition"],
+        "home":card["home"],"away":card["away"],
+        "data_snapshots":card["data_snapshots"],
+        "article_mentions":(card.get("news") or {}).get("article_mentions",[]),
+        "note":"All references are unverified mentions. "
+               "This does not assert confirmed injuries or current player availability.",
     }
-    return result
 
 
 def prompt_for_match(match: dict) -> list[dict]:
