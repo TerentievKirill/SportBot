@@ -215,6 +215,7 @@ class Api:
         self.used=0
         self.last_call=0.0
         self.blocked=False
+        self.remaining: int | None = None
 
     def get(self, sport: str, endpoint: str, params: dict,
             ttl_hours: float) -> dict | None:
@@ -263,6 +264,10 @@ class Api:
             self.db.commit()
             if remaining is not None:
                 print("  Quota remaining: "+remaining,flush=True)
+                try:
+                    self.remaining=int(remaining)
+                except ValueError:
+                    pass
             return payload
         except urllib.error.HTTPError as exc:
             retry=exc.headers.get("Retry-After")
@@ -453,6 +458,103 @@ def run_seed(db: sqlite3.Connection, api: Api, args: argparse.Namespace) -> int:
     return total
 
 
+def run_backfill(db: sqlite3.Connection, api: Api | None,
+                 args: argparse.Namespace) -> int:
+    """Broad calendar sweep: first page for every sport/day, then extra pages.
+
+    Summary pages cover up to 50 leagues, unlike the 10-league detailed endpoint.
+    An unfinished page chain is explicitly reported as partial coverage.
+    """
+    start=date.fromisoformat(args.from_date)
+    dates=[(start+timedelta(days=i)).isoformat() for i in range(args.days)]
+    sports=args.sports
+    print(f"SportsAPI.app schedule: {dates[0]} through {dates[-1]}",flush=True)
+    print(f"First pass: {len(dates)*len(sports)} day/sport pages; "
+          f"request budget: {args.max_requests}; reserve: {args.reserve_requests}",flush=True)
+    if args.dry_run:
+        print("Dry-run: no external requests. Sports: "+", ".join(sports))
+        return 0
+    assert api is not None
+    before=db.execute("SELECT COUNT(*) FROM canonical_matches").fetchone()[0]
+    state={(sport,day):{"next_page":0,"processed":0,"merged":0,
+                         "pages":0,"complete":False,"source_partial":False,
+                         "error":None}
+           for day in dates for sport in sports}
+    stop=False
+    for page in range(args.max_pages_per_day):
+        for day in dates:
+            for sport in sports:
+                current=state[(sport,day)]
+                if current["next_page"]!=page:
+                    continue
+                if (api.blocked or api.used>=api.budget or
+                    (api.remaining is not None and api.remaining<=args.reserve_requests)):
+                    stop=True
+                    break
+                print(f"  SCHEDULE {day} / {sport} / page {page}",flush=True)
+                payload=api.get(sport,"/fixtures/summary",
+                                {"date":day,"sport":SPORT_SLUGS[sport],"page":page},
+                                ttl_hours=18)
+                if payload is None:
+                    current["error"]="provider unavailable or unexpected response"
+                    current["next_page"]=None
+                    if api.blocked:
+                        stop=True
+                        break
+                    continue
+                rows=payload.get("data") or []
+                if not isinstance(rows,list):
+                    current["error"]="unexpected data type"
+                    current["next_page"]=None
+                    continue
+                processed,merged=ingest(db,sport,rows)
+                meta=payload.get("meta") or {}
+                current["processed"]+=processed
+                current["merged"]+=merged
+                current["pages"]+=1
+                current["source_partial"]|=(meta.get("complete") is False)
+                has_more=bool(meta.get("hasNextPage") or meta.get("nextCursor"))
+                current["next_page"]=page+1 if has_more else None
+                current["complete"]=not has_more and meta.get("complete") is not False
+                print(f"    processed={processed} verified_matches={merged} "
+                      f"more_pages={has_more} source_complete={meta.get('complete')}",
+                      flush=True)
+            if stop:
+                break
+        if stop or not any(entry["next_page"] is not None for entry in state.values()):
+            break
+    report={
+        "provider":PROVIDER,"window":{"from":dates[0],"through":dates[-1]},
+        "api_requests":api.used,"api_daily_remaining":api.remaining,
+        "net_new_canonical_matches":db.execute(
+            "SELECT COUNT(*) FROM canonical_matches").fetchone()[0]-before,
+        "coverage":[],
+    }
+    for day in dates:
+        for sport in sports:
+            entry=state[(sport,day)]
+            report["coverage"].append({"date":day,"sport":sport,
+                "pages_fetched_or_cached":entry["pages"],
+                "fixtures_processed":entry["processed"],
+                "verified_cross_provider_matches":entry["merged"],
+                "complete":entry["complete"],
+                "provider_partial":entry["source_partial"],
+                "next_page":entry["next_page"],"error":entry["error"]})
+    output=ROOT/"outputs"/"sportsapi_backfill_report.json"
+    output.parent.mkdir(parents=True,exist_ok=True)
+    output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    full=sum(entry["complete"] for entry in report["coverage"])
+    partial=sum(entry["pages_fetched_or_cached"]>0 and not entry["complete"]
+                for entry in report["coverage"])
+    not_started=sum(entry["pages_fetched_or_cached"]==0
+                    for entry in report["coverage"])
+    print(f"SCHEDULE RESULT: {full} complete day/sport combinations, "
+          f"{partial} partial, {not_started} not yet fetched; "
+          f"net matches +{report['net_new_canonical_matches']}",flush=True)
+    print("Saved coverage report: "+str(output),flush=True)
+    return api.used
+
+
 def main() -> int:
     for stream in (sys.stdout,sys.stderr):
         if hasattr(stream,"reconfigure"):
@@ -477,6 +579,14 @@ def main() -> int:
     seed.add_argument("--sport",required=True,choices=list(SPORT_SLUGS))
     seed.add_argument("--date",default=date.today().isoformat())
     seed.add_argument("--max-pages",type=int,default=1)
+    backfill=sub.add_parser("backfill",help="Bulk 14-day schedule using compact summary pages")
+    backfill.add_argument("--from-date",default=date.today().isoformat())
+    backfill.add_argument("--days",type=int,default=14)
+    backfill.add_argument("--sports",nargs="+",choices=list(SPORT_SLUGS),
+                          default=list(SPORT_PRIORITIES))
+    backfill.add_argument("--max-pages-per-day",type=int,default=8)
+    backfill.add_argument("--reserve-requests",type=int,default=5)
+    backfill.add_argument("--dry-run",action="store_true")
     args=parser.parse_args()
     if args.max_requests<0 or args.delay<6.1 or args.timeout<1:
         parser.error("Invalid API limits: delay must be >=6.1 seconds")
@@ -484,6 +594,10 @@ def main() -> int:
         parser.error("Invalid gap options")
     if args.action=="seed" and not 1<=args.max_pages<=10:
         parser.error("--max-pages must be 1..10")
+    if args.action=="backfill" and not (1<=args.days<=31 and
+            1<=args.max_pages_per_day<=100 and
+            0<=args.reserve_requests<=args.max_requests):
+        parser.error("Invalid backfill window, page count or reserve")
     if not getattr(args,"dry_run",False):
         load_local_env()
         key=os.environ.get("SPORTSAPI_APP_KEY","").strip()
@@ -497,8 +611,10 @@ def main() -> int:
         if args.action=="gaps":
             touched=run_gaps(db,api,args)
             print("Gap candidates processed: "+str(touched))
-        else:
+        elif args.action=="seed":
             run_seed(db,api,args)
+        else:
+            run_backfill(db,api,args)
         print("API requests this run: "+str(api.used if api else 0),flush=True)
         db.close()
         return 0
