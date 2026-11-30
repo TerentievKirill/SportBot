@@ -130,6 +130,9 @@ CREATE TABLE IF NOT EXISTS news_article_teams (
 
 
 def init_catalog(db: sqlite3.Connection) -> None:
+    # Avoid executescript (implicit commit) on every fixture import.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='team_external_ids'").fetchone():
+        return
     db.executescript(SCHEMA)
 
 
