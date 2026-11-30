@@ -426,3 +426,43 @@ def related_news_for_fixture(db: sqlite3.Connection, provider: str, sport: str,
             result["article_mentions"] = []
     result["note"] = "Article mentions are unverified references, not injury facts."
     return result
+
+
+def merge_matches(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
+    """Verified fixture equivalence across providers; preserve all evidence."""
+    if keep_id == remove_id:
+        return
+    matches = db.execute(
+        "SELECT id,sport,kickoff_utc FROM canonical_matches WHERE id IN (?,?)",
+        (keep_id,remove_id)).fetchall()
+    if len(matches) != 2 or matches[0]["sport"] != matches[1]["sport"]:
+        raise ValueError("Both matches must exist in the same sport")
+    if all(item["kickoff_utc"] for item in matches):
+        from datetime import datetime
+        try:
+            first = datetime.fromisoformat(matches[0]["kickoff_utc"].replace("Z","+00:00"))
+            second = datetime.fromisoformat(matches[1]["kickoff_utc"].replace("Z","+00:00"))
+            if abs((first-second).total_seconds()) > 86400:
+                raise ValueError("Kickoffs differ by over 24 hours; refusing merge")
+        except ValueError as exc:
+            if "refusing merge" in str(exc):
+                raise
+            # Unparseable provider timestamps do not establish equivalence.
+            raise ValueError("Cannot verify kickoffs automatically") from exc
+    # Position collisions must be checked by the human before --yes.
+    for row in db.execute("SELECT * FROM match_participants WHERE match_id=?",
+                          (remove_id,)).fetchall():
+        existing = db.execute(
+            "SELECT * FROM match_participants WHERE match_id=? AND position=?",
+            (keep_id,row["position"])).fetchone()
+        if existing is None:
+            db.execute("""
+                INSERT INTO match_participants(match_id,position,role,team_id,player_id)
+                VALUES(?,?,?,?,?)
+            """,(keep_id,row["position"],row["role"],row["team_id"],row["player_id"]))
+    db.execute("UPDATE match_external_ids SET match_id=? WHERE match_id=?",
+               (keep_id,remove_id))
+    db.execute("UPDATE match_snapshots SET match_id=? WHERE match_id=?",
+               (keep_id,remove_id))
+    db.execute("DELETE FROM match_participants WHERE match_id=?",(remove_id,))
+    db.execute("DELETE FROM canonical_matches WHERE id=?",(remove_id,))
