@@ -27,6 +27,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from collect_news import ArticleParser, normalize_date, request
+from catalog_db import init_catalog, link_article_mentions
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_DEFAULT = ROOT / "data" / "sportbot.sqlite3"
@@ -104,6 +105,7 @@ def open_db(path: Path) -> sqlite3.Connection:
     CREATE INDEX IF NOT EXISTS idx_news_article_sources_source
         ON news_article_sources(source_id);
     """)
+    init_catalog(db)
     return db
 
 
@@ -197,6 +199,8 @@ def ingest_feed(db: sqlite3.Connection, source: sqlite3.Row, timeout: int) -> tu
                 (article_url,)).fetchone()
             db.execute("INSERT OR IGNORE INTO news_article_sources(article_id,source_id) VALUES(?,?)",
                        (row["id"], source["id"]))
+            link_article_mentions(db, row["id"], item["title"], item["summary"],
+                                  source["sport"], source["team"])
             inserted += int(previous is None)
         db.execute("""
             UPDATE news_sources SET last_checked_at=?,last_success_at=?,last_error=NULL
