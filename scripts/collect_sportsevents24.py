@@ -73,8 +73,11 @@ def fetch(path: str, params: dict, timeout: int) -> dict:
     return result
 
 
+from catalog_db import import_fixture, init_catalog
+
 def store(db: sqlite3.Connection, action: str, sport: str, payload: dict) -> int:
     now=int(time.time())
+    init_catalog(db)
     count=0
     for item in payload.get("data") or []:
         if not isinstance(item,dict) or item.get("id") is None:
@@ -107,6 +110,18 @@ def store(db: sqlite3.Connection, action: str, sport: str, payload: dict) -> int
                str(item["tournamentId"]) if item.get("tournamentId") is not None else None,
                item.get("teamHome"),item.get("teamAway"),None,None,
                item.get("category"),None,None,json.dumps(item,ensure_ascii=False),now))
+        if action == "tournaments":
+            from catalog_db import resolve_competition
+            resolve_competition(db,sport_name,"sportsevents24",source_id,item.get("name"),
+                                country=item.get("country"))
+        else:
+            import_fixture(db,provider="sportsevents24",sport=sport_name,
+                           fixture_id=source_id,kickoff=item.get("startsAt"),
+                           status=item.get("category"),
+                           league_id=item.get("tournamentId"),
+                           league_name=item.get("tournament"),
+                           home_id=None,home_name=item.get("teamHome"),
+                           away_id=None,away_name=item.get("teamAway"))
         count+=1
     db.commit()
     return count
