@@ -158,7 +158,17 @@ def inspect_article(candidate: dict, domains: list[str], timeout: int,
             or parser.meta.get("date")
             or parser.meta.get("dc.date")
         )
-        result["date_confirmed"] = result["publication_date"] is not None
+        result["publication_date_source"] = "article_html" if result["publication_date"] else None
+        # An RSS feed hosted by the publisher is a legitimate publication-date
+        # source even when the HTML omits publication metadata.
+        rss_date = normalize_date(candidate.get("rss_published_at"))
+        if not result["publication_date"] and rss_date and candidate.get("discovery") == "BBC RSS":
+            result["publication_date"] = rss_date
+            result["publication_date_source"] = "publisher_rss"
+        result["date_conflict"] = bool(
+            rss_date and result["publication_date"] and rss_date != result["publication_date"]
+        )
+        result["date_confirmed"] = result["publication_date"] is not None and not result["date_conflict"]
         result["in_requested_period"] = (
             since <= result["publication_date"] <= until
             if result["publication_date"] else None
