@@ -183,6 +183,19 @@ CREATE TABLE IF NOT EXISTS news_article_teams (
     created_at TEXT NOT NULL,
     PRIMARY KEY(article_id,team_id,link_basis)
 );
+CREATE TABLE IF NOT EXISTS news_ai_screenings (
+    article_id INTEGER NOT NULL REFERENCES news_articles(id),
+    team TEXT NOT NULL,
+    model TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK(decision IN ('selected','uncertain','rejected')),
+    category TEXT,
+    reason_ru TEXT,
+    prompt_version TEXT NOT NULL,
+    screened_at TEXT NOT NULL,
+    PRIMARY KEY(article_id,team,model)
+);
+CREATE INDEX IF NOT EXISTS idx_news_ai_screenings_lookup
+    ON news_ai_screenings(team,decision,model);
 """
 
 
@@ -191,6 +204,23 @@ def init_catalog(db: sqlite3.Connection) -> None:
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_payloads'").fetchone():
         return
     db.executescript(SCHEMA)
+
+
+def ensure_news_ai_screenings(db: sqlite3.Connection) -> None:
+    """Add the new news-screening table to an already populated v2 catalog."""
+    db.execute("""CREATE TABLE IF NOT EXISTS news_ai_screenings (
+        article_id INTEGER NOT NULL REFERENCES news_articles(id),
+        team TEXT NOT NULL,
+        model TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('selected','uncertain','rejected')),
+        category TEXT,
+        reason_ru TEXT,
+        prompt_version TEXT NOT NULL,
+        screened_at TEXT NOT NULL,
+        PRIMARY KEY(article_id,team,model)
+    )""")
+    db.execute("""CREATE INDEX IF NOT EXISTS idx_news_ai_screenings_lookup
+                  ON news_ai_screenings(team,decision,model)""")
 
 
 def _resolve(db: sqlite3.Connection, table: str, mapping: str, foreign_col: str,
