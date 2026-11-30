@@ -141,7 +141,10 @@ def match_info(sport: str, item: dict, targets: set[int]) -> dict | None:
     }
 
 
+from catalog_db import import_fixture, init_catalog
+
 def save_matches(db: sqlite3.Connection, sport: str, items: list, targets: set[int]) -> tuple[int,int]:
+    init_catalog(db)
     count = selected = 0
     for item in items:
         info = match_info(sport, item, targets)
@@ -187,6 +190,13 @@ def save_matches(db: sqlite3.Connection, sport: str, items: list, targets: set[i
           status=excluded.status,target=excluded.target,
           raw_json=excluded.raw_json,updated_at=excluded.updated_at
         """, {**info,"raw_json":json.dumps(item,ensure_ascii=False),"updated_at":now_ts()})
+        import_fixture(db, provider="api-sports", sport=sport,
+                       fixture_id=info["id"], kickoff=info["date_utc"],
+                       status=info["status"], league_id=info["league_id"],
+                       league_name=info["league_name"],
+                       home_id=info["home_id"], home_name=info["home_name"],
+                       away_id=info["away_id"], away_name=info["away_name"],
+                       season=info["season"])
         count += 1
         selected += info["target"]
     db.commit()
