@@ -327,7 +327,7 @@ def check_team(db: sqlite3.Connection, api: Api, team: sqlite3.Row,
     if remote_id is None:
         remote_id=search_remote(db,api,team)
     if remote_id is None:
-        return "unresolved",0,0
+        return ("failed" if api.blocked else "unresolved"),0,0
     payload=api.get(team["sport"],"/teams/"+remote_id+"/fixtures",
                     {"type":"upcoming","page":0},ttl_hours=8)
     if payload is None:
@@ -355,7 +355,8 @@ def run_gaps(db: sqlite3.Connection, api: Api | None,
         """,(team["id"],PROVIDER)).fetchone()
         if checked and not args.force:
             since=datetime.fromisoformat(checked["checked_at"])
-            if (start-since)<timedelta(hours=CHECK_TTL_HOURS) and checked["until_utc"]>=end.isoformat():
+            if ((start-since)<timedelta(hours=CHECK_TTL_HOURS) and
+                datetime.fromisoformat(checked["until_utc"])>=end-timedelta(hours=CHECK_TTL_HOURS)):
                 continue
         if pending>=args.max_teams:
             break
@@ -441,7 +442,7 @@ def main() -> int:
         parser.error("Invalid gap options")
     if args.action=="seed" and not 1<=args.max_pages<=10:
         parser.error("--max-pages must be 1..10")
-    if not args.dry_run:
+    if not getattr(args,"dry_run",False):
         load_local_env()
         key=os.environ.get("SPORTSAPI_APP_KEY","").strip()
         if not key or key.startswith("your_"):
@@ -449,7 +450,7 @@ def main() -> int:
     try:
         db=open_db(Path(args.db))
         create_check_table(db)
-        api=None if args.dry_run else Api(db,key,args.max_requests,
+        api=None if getattr(args,"dry_run",False) else Api(db,key,args.max_requests,
                                           args.delay,args.timeout,args.force)
         if args.action=="gaps":
             touched=run_gaps(db,api,args)
