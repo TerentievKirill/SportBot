@@ -283,3 +283,31 @@ def merge_teams(db: sqlite3.Connection, keep_id: int, remove_id: int) -> None:
     """,(keep_id,remove_id))
     db.execute("DELETE FROM team_rosters WHERE team_id=?",(remove_id,))
     db.execute("DELETE FROM teams WHERE id=?",(remove_id,))
+
+
+def link_article_mentions(db: sqlite3.Connection, article_id: int,
+                          title: str | None, description: str | None,
+                          sport: str, source_team: str | None = None) -> int:
+    """Store technical mentions, never assert that an article is relevant."""
+    text = " ".join((title or "", description or ""))
+    # The headline/summary is less prone to unrelated sidebar mentions than
+    # full HTML page text. Entire RSS feed still gets archived.
+    candidates = db.execute(
+        "SELECT id,name FROM teams WHERE sport=? AND length(name)>=4",
+        (sport,)).fetchall()
+    inserted = 0
+    for team_id, name in candidates:
+        exact_feed = bool(source_team and normalize(source_team) == normalize(name))
+        matched = bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)",
+                                 text, flags=re.IGNORECASE))
+        if not exact_feed and not matched:
+            continue
+        basis = "source_feed" if exact_feed else "name_mention"
+        before = db.total_changes
+        db.execute("""
+            INSERT OR IGNORE INTO news_article_teams
+                (article_id,team_id,link_basis,created_at)
+            VALUES(?,?,?,?)
+        """,(article_id,team_id,basis,utcnow()))
+        inserted += db.total_changes-before
+    return inserted
