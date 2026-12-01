@@ -2,6 +2,8 @@
 
 Documentation for the research prototype, updated 2026-12-01. These commands are intended for **Windows PowerShell**, from the `SportBot` repository directory. This is not the user-facing Telegram interface.
 
+Prefer a consistent environment instead of installing Python locally? See [Docker Compose quickstart](docker.md).
+
 ## Start here
 
 ```powershell
