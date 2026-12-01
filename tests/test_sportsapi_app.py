@@ -187,13 +187,15 @@ class SportsApiAppTests(unittest.TestCase):
                 self_endpoint = endpoint
                 assert self_endpoint == "/fixtures/summary"
                 start = params["date"] + "T12:00:00Z"
+                tennis = sport == "tennis"
                 return {"data": [{
                     "id": 1000 + self.used,
                     "startTime": start,
                     "status": "notstarted",
-                    "league": {"id": 50, "name": "Demo League"},
-                    "home": {"id": 1000 + self.used, "name": f"Home {self.used}"},
-                    "away": {"id": 2000 + self.used, "name": f"Away {self.used}"},
+                    "league": {"id": 50, "name": "ATP" if tennis else "PlusLiga",
+                               "country": "World" if tennis else "Poland"},
+                    "home": {"id": 1000 + self.used, "name": f"HomeClub{self.used}"},
+                    "away": {"id": 2000 + self.used, "name": f"AwayClub{self.used}"},
                 }], "meta": {"hasNextPage": False, "complete": True}}
 
         args=SimpleNamespace(

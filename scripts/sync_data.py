@@ -17,7 +17,8 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from catalog_db import init_catalog, import_fixture, utcnow
+from catalog_db import init_catalog, utcnow
+from scoped_ingest import import_target_fixture
 from probe_api_sports import SPORTS, load_local_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +53,12 @@ def flatten_id(item: object) -> str | None:
     return str(item) if item is not None else None
 
 
+def flatten_country(item: object) -> str | None:
+    if isinstance(item,dict):
+        return str(item.get("name") or item.get("code") or "") or None
+    return str(item) if item is not None else None
+
+
 def parse_api_sports(sport: str, item: dict) -> dict | None:
     fx = item.get("fixture") or item if sport == "football" else item
     league = item.get("league") or {}
@@ -68,6 +75,8 @@ def parse_api_sports(sport: str, item: dict) -> dict | None:
         "provider": "api-sports", "sport": sport, "fixture_id": match_id,
         "kickoff": fx.get("date"), "status": str(status) if status else None,
         "league_id": league.get("id"), "league_name": flatten_name(league),
+        "league_country": flatten_country(league.get("country") or
+                                            item.get("country")),
         "home_id": flatten_id(home), "home_name": flatten_name(home),
         "away_id": flatten_id(away), "away_name": flatten_name(away),
         "season": str(league["season"]) if league.get("season") is not None else None,
@@ -93,6 +102,10 @@ def parse_sportapi(sport: str, item: dict) -> dict | None:
         "kickoff": item.get("start") or item.get("kickoff_utc") or item.get("datetime") or item.get("date"),
         "status": str(status) if status is not None else None,
         "league_id": flatten_id(league), "league_name": flatten_name(league),
+        "league_country": flatten_country(league.get("country") or
+                                            item.get("league_country") or
+                                            item.get("league_country_name") or
+                                            item.get("country_name") or item.get("country")),
         "home_id": flatten_id(home), "home_name": flatten_name(home),
         "away_id": flatten_id(away), "away_name": flatten_name(away),
     }
@@ -187,15 +200,18 @@ def ingest_schedule(db: sqlite3.Connection, provider: str, sport: str,
     if not isinstance(events, list):
         raise ValueError("Unexpected schedule format")
     count = 0
+    skipped = 0
     for item in events:
         if not isinstance(item,dict):
             continue
         parsed = parser(sport,item)
         if not parsed:
             continue
-        import_fixture(db, **parsed)
-        count += 1
+        outcome = import_target_fixture(db,**parsed)
+        count += outcome.status in {"stored","linked"}
+        skipped += outcome.status == "skipped"
     db.commit()
+    print(f"  SCOPE {sport}: retained={count}, rejected={skipped} of {len(events)}",flush=True)
     return count
 
 
@@ -284,28 +300,25 @@ def get_sportapi_history(db: sqlite3.Connection, api: Api, sport: str,
                 selected[str(item["id"])]=item
     print("Historical fixtures selected: "+str(len(selected)))
     for previous_id,item in selected.items():
+        previous=parse_sportapi(sport,item)
+        if not previous:
+            continue
+        # Historical matches must obey the *same* admission policy. Otherwise
+        # asking for a match history would silently recreate the junk catalog.
+        outcome=import_target_fixture(db,**previous)
+        if outcome.status=="skipped":
+            print("  SKIP historical fixture "+previous_id+": "+outcome.reason)
+            continue
         if api.used>=api.budget or api.blocked:
             print("  STOP: daily/per-run budget")
             break
         payload=api.get(sport,"/fixtures/"+previous_id+"/stats",ttl_hours=168)
         if payload is None:
             continue
-        previous= parse_sportapi(sport,item)
-        if previous:
-            import_fixture(db,**previous)
-        else:
-            import_fixture(db,provider="sportapi",sport=sport,fixture_id=previous_id,
-                           kickoff=item.get("date"),status=item.get("status"),
-                           league_id=None,league_name=None,
-                           home_id=None,home_name=None,away_id=None,away_name=None)
-        canonical=db.execute("""
-            SELECT match_id FROM match_external_ids
-            WHERE provider='sportapi' AND sport=? AND external_id=?
-        """,(sport,previous_id)).fetchone()[0]
         db.execute("""
             INSERT INTO match_snapshots(match_id,provider,category,fetched_at,payload)
             VALUES(?,?,?,?,?)
-        """,(canonical,"sportapi","statistics",utcnow(),
+        """,(outcome.match_id,"sportapi","statistics",utcnow(),
              json.dumps(payload,ensure_ascii=False)))
         db.commit()
     print("Historical API requests used: "+str(api.used))

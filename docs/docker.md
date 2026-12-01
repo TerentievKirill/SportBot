@@ -16,6 +16,25 @@ docker compose build
 docker compose run --rm sportbot python scripts/catalog.py stats
 ```
 
+## Throw away the experimental database and rebuild (VPS)
+
+The old catalog containing unrelated leagues/duplicate clubs is deliberately **not** reused. Run from `/opt/SportBot` after pulling the updated code:
+
+```bash
+git pull --ff-only origin main
+docker compose stop bot
+docker compose build
+docker compose run --rm sportbot python scripts/reset_database.py --yes --discard
+docker compose run --rm sportbot python scripts/fill_database.py --days 14 --news-days 14 --news-pages 300
+docker compose up -d bot
+```
+
+`--discard` removes **only** `data/sportbot.sqlite3` and its SQLite `-wal`/`-shm` files, **without a backup**. The bot must be stopped first. `.env` credentials and other files remain untouched. This is an explicit one-time clean restart, not a routine maintenance command.
+
+The new import checks `config/target_competitions.json` **before** inserting any teams, players or matches. Generic league names require a verified country or provider league ID. Men's football/hockey excludes women and youth; tennis is singles-only; volleyball and basketball distinguish men's/women's tournaments. Two providers' IDs are linked only when the same competition, both opponents and kickoff align uniquely. Unsupported or ambiguous entries remain outside the canonical catalog, so some desired matches can be absent until the provider's league identity is confirmed.
+
+The collection takes time: SportsAPI.app throttles requests, and each provider has its own daily allowance. API failures and missing subscription access will leave gaps rather than create invented matches. News is collected independently; its links are not validated sporting facts.
+
 The base image is Python 3.12; `groq==1.7.0` is installed for AI-news experiments and `tzdata` provides local timezones. All other collectors use Python's standard library. **No secret keys or local SQLite files are baked into the image.** Compose reads `.env` at runtime and supplies these variables to the container:
 
 | Env variable | Provider |
@@ -43,7 +62,7 @@ docker compose run --rm sportbot python scripts/news_collector.py search --team 
 docker compose run --rm sportbot python scripts/fill_database.py --dry-run
 docker compose run --rm sportbot python scripts/collect_odds.py --provider api-sports --sport football --date 2026-12-01 --dry-run
 
-# Real collection: uses your actual API allowance.
+# Real collection: includes SportAPI.ai, SportsAPI.app, API-Sports and publisher news.
 docker compose run --rm sportbot python scripts/fill_database.py --max-requests 90 --reserve-requests 5
 docker compose run --rm sportbot python scripts/collect_odds.py --provider api-sports --sport football --date 2026-12-01 --max-requests 5
 

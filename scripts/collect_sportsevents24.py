@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SportsEvents24 beta importer for SportBot v2 (no legacy tables)."""
+"""Optional SportsEvents24 discovery (never bypass customer scope)."""
 from __future__ import annotations
 import argparse
 import json
@@ -12,7 +12,8 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlencode
 from urllib.request import Request,urlopen
 
-from catalog_db import import_fixture,resolve_competition,utcnow
+from catalog_db import utcnow
+from scoped_ingest import import_target_fixture
 from sync_data import open_db
 
 BASE="https://sportsevents24.com/api/v1"
@@ -96,17 +97,25 @@ def main() -> int:
                 if not sport:
                     continue
                 if args.action=="tournaments":
-                    resolve_competition(db,sport,"sportsevents24",item["id"],
-                                        item.get("name"),country=item.get("country"))
-                else:
-                    import_fixture(db,provider="sportsevents24",sport=sport,
-                                   fixture_id=item["id"],kickoff=item.get("startsAt"),
-                                   status=item.get("category"),
-                                   league_id=item.get("tournamentId"),
-                                   league_name=item.get("tournament"),
-                                   home_id=None,home_name=item.get("teamHome"),
-                                   away_id=None,away_name=item.get("teamAway"))
-                count+=1
+                    # Tournament listings are discovery metadata, not a reason
+                    # to create unrelated canonical competitions.
+                    count+=1
+                    continue
+                home=item.get("teamHome")
+                away=item.get("teamAway")
+                outcome=import_target_fixture(
+                    db,provider="sportsevents24",sport=sport,fixture_id=item["id"],
+                    kickoff=item.get("startsAt"),status=item.get("category"),
+                    league_id=item.get("tournamentId"),
+                    league_name=item.get("tournament"),
+                    league_country=item.get("country") or args.country,
+                    home_id=item.get("teamHomeId") or (
+                        home.get("id") if isinstance(home,dict) else None),
+                    home_name=(home.get("name") if isinstance(home,dict) else home),
+                    away_id=item.get("teamAwayId") or (
+                        away.get("id") if isinstance(away,dict) else None),
+                    away_name=(away.get("name") if isinstance(away,dict) else away))
+                count+=outcome.status in ("stored","linked")
             db.commit()
             total+=count
             print("Saved "+str(count)+" "+args.action+" objects")

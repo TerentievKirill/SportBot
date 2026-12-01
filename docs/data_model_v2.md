@@ -6,6 +6,7 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 
 - `sports`, `teams`, `players`, `competitions`, `seasons`
 - `canonical_matches`, `match_participants`
+- `target_scope_competitions`: one canonical competition ID per customer-requested sport/country/league, independent of provider IDs
 - `team_external_ids`, `player_external_ids`, `competition_external_ids`, `match_external_ids`
 - `provider_payloads`: original API responses keyed by provider, endpoint and request parameters
 - `match_snapshots`: provider evidence for a canonical fixture (details, statistics)
@@ -17,7 +18,9 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 - `bot_sessions`: selected sport and team for each authorized Telegram user
 - `bot_metadata`: Telegram long-polling update offset so restarts resume safely
 
-One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A new SportsAPI.app importer may automatically verify an exact cross-provider fixture when sport, both participants in order and kickoff (within 15 minutes) agree uniquely; then it links both providers' match/team/player IDs and the identically named competition. All other identities remain isolated for manual inspection.
+**Clean-import invariant:** `scripts/scoped_ingest.py` checks `config/target_competitions.json` before creating canonical objects. Unrequested, ambiguous, friendly and youth competitions are excluded, as are women's football/hockey and non-singles tennis. An API-Sports league ID is matched only in the API-Sports namespace; other provider league IDs do not inherit its meaning. `target_scope_competitions` represents the approved tournament across providers.
+
+One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A cross-provider fixture links IDs only when the canonical competition, both participants in order and kickoff (within 15 minutes) agree uniquely. All other identities remain isolated until better evidence exists. This favors a missing match/duplicate over silently joining unrelated teams.
 
 To audit existing duplicate team candidates and conflicting schedules **without changing the catalog**, run `python scripts/audit_teams.py`. To experiment with iterative identity inference from already-linked opponents and fixture evidence, run `python scripts/reconcile_teams.py`. Explicit women's team labels can be reviewed with `python scripts/mark_team_genders.py` and optionally persisted with `--apply`; this does not merge any identities. See [team identity audit](team_identity_audit.md) and [read-only reconciliation](team_reconciliation.md) for options, report semantics and safety warnings.
 
@@ -35,15 +38,13 @@ Close all running SportBot processes before reset.
 ```powershell
 git pull
 python -m unittest discover -s tests -p "test_data_model.py"
-python scripts/reset_database.py --yes
-python scripts/sync_data.py --provider sportapi day --date 2026-12-05 --sports football
-python scripts/news_collector.py sync --max-pages 20
+python scripts/reset_database.py --yes --discard
+python scripts/fill_database.py --days 14 --news-days 14 --news-pages 300
 python scripts/catalog.py stats
 python scripts/match_card.py search --team Chelsea --sport football
-python scripts/match_card.py card --source sportapi --sport football --id 18862626
 ```
 
-`reset_database.py` replaces only the configured SQLite file and saves a recoverable copy in `data/backups/`. All API calls are made by the separate sync commands.
+`reset_database.py --yes --discard` removes the selected DB and its SQLite sidecars **without a backup**. Run with the bot and collectors stopped. The `.env` file remains. Without `--discard`, reset still makes an online backup. All API calls are made by the separate fill command. For Docker/VPS instructions see [Docker quickstart](docker.md).
 
 Optional sources:
 
@@ -59,7 +60,7 @@ All commands take `--db` to select a different SQLite file. `--provider` and oth
 ## Current limitations
 
 - SportAPI and API-Sports free tier calendars and details may be unavailable for some dates or leagues.
-- SportsAPI.app is connected for selective 14-day gaps and one-day tennis discovery. Actual free-plan API access and ATP/WTA singles coverage require live verification.
+- SportsAPI.app bulk backfill covers five sports, but only client-scope competitions enter the new catalog. Actual API allowances and ATP/WTA singles coverage require live verification.
 - SportsEvents24 often omits stable team IDs; such match participants are not fabricated.
 - Provider matches are kept separate until equivalence is verified, automatically by unique fixture evidence or explicitly by the developer.
 - `python scripts/catalog.py mappings --provider sportsapi_app` lists currently verified cross-provider mappings. The SportsAPI.app search candidate IDs are tracked separately until confirmed.

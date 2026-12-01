@@ -27,6 +27,7 @@ from pathlib import Path
 
 from catalog_db import (import_fixture, merge_matches, merge_teams,
                         merge_players, merge_competitions, normalize)
+from scoped_ingest import import_target_fixture
 from probe_api_sports import load_local_env
 from sync_data import open_db
 
@@ -81,6 +82,10 @@ def parse_fixture(sport: str, item: dict) -> dict | None:
     home=item.get("home") if isinstance(item.get("home"),dict) else {}
     away=item.get("away") if isinstance(item.get("away"),dict) else {}
     league=item.get("league") if isinstance(item.get("league"),dict) else {}
+    country=(league.get("country") or league.get("countryName") or
+             league.get("countryCode") or item.get("leagueCountry"))
+    if isinstance(country,dict):
+        country=country.get("name") or country.get("code")
     status=item.get("status")
     if isinstance(status,dict):
         status=status.get("type") or status.get("name")
@@ -92,6 +97,7 @@ def parse_fixture(sport: str, item: dict) -> dict | None:
         "kickoff":item.get("startTime"),
         "status":str(status) if status is not None else None,
         "league_id":league.get("id"), "league_name":league.get("name"),
+        "league_country":country,
         "home_id":home.get("id"), "home_name":home.get("name"),
         "away_id":away.get("id"), "away_name":away.get("name"),
         "season":str(season) if isinstance(season,(str,int)) else None,
@@ -200,9 +206,9 @@ def ingest(db: sqlite3.Connection, sport: str, data: list,
                 continue
             if (start is not None and kickoff<start) or (end is not None and kickoff>=end):
                 continue
-        id_=import_fixture(db,**parsed)
-        saved+=1
-        merged+=int(reconcile_fixture(db,id_,sport))
+        outcome=import_target_fixture(db,**parsed)
+        saved+=outcome.status in ("stored","linked")
+        merged+=outcome.status=="linked"
     db.commit()
     return saved,merged
 

@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS competitions (
     gender TEXT NOT NULL DEFAULT 'unknown',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS target_scope_competitions (
+    scope_key TEXT PRIMARY KEY,
+    competition_id INTEGER NOT NULL UNIQUE REFERENCES competitions(id)
+);
 CREATE TABLE IF NOT EXISTS seasons (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     competition_id INTEGER NOT NULL REFERENCES competitions(id),

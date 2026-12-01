@@ -44,7 +44,8 @@ See [.env.example](../.env.example) for exact variable spellings. **Actual key v
 | Search next/local matches | `python scripts/match_card.py search --team Chelsea --sport football` | No |
 | Create a match card | `python scripts/match_card.py card --source canonical --sport football --id 183` | No; ID must exist in your DB |
 | Preview the 14-day database refill | `python scripts/fill_database.py --dry-run` | No |
-| Refill schedules and RSS news | `python scripts/fill_database.py --max-requests 90 --reserve-requests 5` | **Yes**: SportsAPI.app and publisher RSS/pages |
+| Refill requested tournaments and RSS news | `python scripts/fill_database.py --max-requests 90 --reserve-requests 5` | **Yes**: SportAPI.ai, SportsAPI.app, API-Sports, publisher RSS/pages |
+| Discard experimental DB and create an empty one | `python scripts/reset_database.py --yes --discard` | No; **permanently deletes selected DB** |
 | Refresh one date from SportAPI.ai | `python scripts/sync_data.py --provider sportapi day --date 2026-12-05 --sports football hockey basketball` | Yes, unless cached |
 | Refresh one date from API-Sports | `python scripts/sync_data.py --provider api-sports day --date 2026-12-01 --sports football hockey basketball volleyball` | Yes, unless cached; free date limits |
 | News, all configured feeds | `python scripts/news_collector.py sync --days 14 --max-pages 80` | Yes, unless cached |
@@ -104,7 +105,7 @@ python scripts/fill_database.py --dry-run
 python scripts/fill_database.py --from-date 2026-12-01 --days 14 --max-requests 90 --reserve-requests 5 --max-pages-per-day 8 --news-days 14 --news-pages 500
 ```
 
-`fill_database.py` runs SportsAPI.app bulk `backfill`, publisher news sync, coverage report, random match samples and catalog stats. Its defaults are shown in the second command except `--from-date` (today). `--max-requests` caps SportsAPI.app HTTP calls **only**; it does not cap RSS/article fetches, or any other provider. `--news-pages` is how many pending publisher pages to try (not a count of source headlines). `--dry-run` prints the steps and makes no API/DB changes.
+`fill_database.py` runs SportAPI.ai (`--sportapi-requests`, default 45), SportsAPI.app bulk `backfill` (`--max-requests`, default 90), API-Sports current-day schedule (`--api-sports-requests`, default 4), publisher news sync, then catalog stats. Coverage/random samples are optional with `--report`. `--skip-sportapi` and `--skip-api-sports` omit their respective stages. Only competitions in `config/target_competitions.json` are inserted as canonical fixtures. `--max-requests` caps SportsAPI.app calls **only**, not the other providers or publisher pages. `--news-pages` is the maximum count of article pages attempted. `--dry-run` makes no requests or DB changes.
 
 `sync_all.py` is an **older experiment**: `--from-date` (today), `--days` (7; 1–14), `--news-days` (14; 1–90), `--news-pages` (80), `--se24-limit` (0 by default), `--se24-delay` (7.5 seconds), `--skip-se24`, `--dry-run`. It does **not** cover tennis automatically; prefer `fill_database.py` for the newer bulk path.
 
@@ -164,4 +165,4 @@ python scripts/sample_schedule.py --from-date 2026-12-01 --days 14 --per-sport 2
 python -m unittest discover -s tests -q
 ```
 
-**Do not run** `scripts/reset_database.py --yes` unless you intentionally want to replace the existing database. The script saves a backup under `data/backups/`, but routine sync, odds collection, news collection and catalog queries **do not require a reset**. The legacy `scripts/reconcile_ids.py` is for an obsolete schema and must not be run on the current catalog.
+**Clean rebuilding after the experimental catalog:** stop the bot, run `python scripts/reset_database.py --yes --discard`, then `python scripts/fill_database.py --days 14`. This deliberately does **not** preserve the old database. Without `--discard`, reset saves a backup under `data/backups/`. Routine sync, odds collection, news collection and queries do **not** require repeated resets. The legacy `scripts/reconcile_ids.py` is for an obsolete schema and must not be run on the current catalog.
