@@ -175,6 +175,238 @@
       "domains": [
         "theguardian.com"
       ]
+    },
+    {
+      "name": "CBS Sports NBA",
+      "url": "https://www.cbssports.com/rss/headlines/nba",
+      "sport": "basketball",
+      "domains": [
+        "cbssports.com"
+      ]
+    },
+    {
+      "name": "Yahoo Sports NBA",
+      "url": "https://sports.yahoo.com/nba/rss/",
+      "sport": "basketball",
+      "domains": [
+        "yahoo.com"
+      ]
+    },
+    {
+      "name": "Hoops Rumors",
+      "url": "https://www.hoopsrumors.com/feed",
+      "sport": "basketball",
+      "domains": [
+        "hoopsrumors.com"
+      ]
+    },
+    {
+      "name": "Hoops Wire",
+      "url": "https://hoopswire.com/feed",
+      "sport": "basketball",
+      "domains": [
+        "hoopswire.com"
+      ]
+    },
+    {
+      "name": "RealGM NBA Wiretap",
+      "url": "https://basketball.realgm.com/rss/wiretap/0/0.xml",
+      "sport": "basketball",
+      "domains": [
+        "realgm.com"
+      ]
+    },
+    {
+      "name": "Eurohoops English",
+      "url": "https://www.eurohoops.net/en/feed/",
+      "sport": "basketball",
+      "domains": [
+        "eurohoops.net"
+      ]
+    },
+    {
+      "name": "New York Post NBA",
+      "url": "https://nypost.com/nba/feed/",
+      "sport": "basketball",
+      "domains": [
+        "nypost.com"
+      ]
+    },
+    {
+      "name": "CBS Sports NHL",
+      "url": "https://www.cbssports.com/rss/headlines/nhl",
+      "sport": "hockey",
+      "domains": [
+        "cbssports.com"
+      ]
+    },
+    {
+      "name": "Yahoo Sports NHL",
+      "url": "https://sports.yahoo.com/nhl/rss/",
+      "sport": "hockey",
+      "domains": [
+        "yahoo.com"
+      ]
+    },
+    {
+      "name": "Pro Hockey Rumors",
+      "url": "https://www.prohockeyrumors.com/feed",
+      "sport": "hockey",
+      "domains": [
+        "prohockeyrumors.com"
+      ]
+    },
+    {
+      "name": "The Hockey Writers",
+      "url": "https://thehockeywriters.com/feed/",
+      "sport": "hockey",
+      "domains": [
+        "thehockeywriters.com"
+      ]
+    },
+    {
+      "name": "Daily Faceoff",
+      "url": "https://www.dailyfaceoff.com/feed",
+      "sport": "hockey",
+      "domains": [
+        "dailyfaceoff.com"
+      ]
+    },
+    {
+      "name": "The Hockey News",
+      "url": "https://thehockeynews.com/rss/THNHOME/full/",
+      "sport": "hockey",
+      "domains": [
+        "thehockeynews.com"
+      ]
+    },
+    {
+      "name": "Sportsnet NHL",
+      "url": "https://www.sportsnet.ca/hockey/nhl/feed/",
+      "sport": "hockey",
+      "domains": [
+        "sportsnet.ca"
+      ]
+    },
+    {
+      "name": "AHL official news",
+      "url": "https://theahl.com/feed",
+      "sport": "hockey",
+      "domains": [
+        "theahl.com"
+      ]
+    },
+    {
+      "name": "Championat Hockey",
+      "url": "https://www.championat.com/rss/news/hockey/",
+      "sport": "hockey",
+      "domains": [
+        "championat.com"
+      ]
+    },
+    {
+      "name": "Sport Express Hockey",
+      "url": "https://www.sport-express.ru/services/materials/news/hockey/se/",
+      "sport": "hockey",
+      "domains": [
+        "sport-express.ru"
+      ]
+    },
+    {
+      "name": "VolleyballMag",
+      "url": "https://volleyballmag.com/feed",
+      "sport": "volleyball",
+      "domains": [
+        "volleyballmag.com"
+      ]
+    },
+    {
+      "name": "VolleyCountry",
+      "url": "https://volleycountry.com/feed",
+      "sport": "volleyball",
+      "domains": [
+        "volleycountry.com"
+      ]
+    },
+    {
+      "name": "Volleyball Insider",
+      "url": "https://volleyball-insider.com/feed",
+      "sport": "volleyball",
+      "domains": [
+        "volleyball-insider.com"
+      ]
+    },
+    {
+      "name": "CBS Sports Soccer",
+      "url": "https://www.cbssports.com/rss/headlines/soccer",
+      "sport": "football",
+      "domains": [
+        "cbssports.com"
+      ]
+    },
+    {
+      "name": "Yahoo Sports Soccer",
+      "url": "https://sports.yahoo.com/soccer/rss/",
+      "sport": "football",
+      "domains": [
+        "yahoo.com"
+      ]
+    },
+    {
+      "name": "Football Italia",
+      "url": "https://football-italia.net/feed/",
+      "sport": "football",
+      "domains": [
+        "football-italia.net"
+      ]
+    },
+    {
+      "name": "Get German Football News",
+      "url": "https://www.getfootballnewsgermany.com/feed/",
+      "sport": "football",
+      "domains": [
+        "getfootballnewsgermany.com"
+      ]
+    },
+    {
+      "name": "CBS Sports Tennis",
+      "url": "https://www.cbssports.com/rss/headlines/tennis",
+      "sport": "tennis",
+      "domains": [
+        "cbssports.com"
+      ]
+    },
+    {
+      "name": "Yahoo Sports Tennis",
+      "url": "https://sports.yahoo.com/tennis/rss/",
+      "sport": "tennis",
+      "domains": [
+        "yahoo.com"
+      ]
+    },
+    {
+      "name": "Sky Sports Tennis",
+      "url": "https://www.skysports.com/rss/12110",
+      "sport": "tennis",
+      "domains": [
+        "skysports.com"
+      ]
+    },
+    {
+      "name": "Tennis365",
+      "url": "https://www.tennis365.com/feed",
+      "sport": "tennis",
+      "domains": [
+        "tennis365.com"
+      ]
+    },
+    {
+      "name": "Tennis Now",
+      "url": "https://tennisnow.com/feed/",
+      "sport": "tennis",
+      "domains": [
+        "tennisnow.com"
+      ]
     }
   ]
 }
