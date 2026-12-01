@@ -10,6 +10,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -226,13 +228,16 @@ class TelegramAPI:
         return answer.get("result")
 
 
-def run_news_screen(db_path: Path, team: str, days: int, model: str) -> str | None:
-    """Force a NEW Groq request on every news-button click; persist ID decisions."""
+def run_news_screen(db_path: Path, team: str, days: int, model: str,
+                    sport: str | None = None) -> str | None:
+    """Re-screen RSS titles if the input changed; reuse identical Groq results."""
     if not os.environ.get("GROQ_API_KEY", "").strip().startswith("gsk_"):
         return "GROQ_API_KEY не настроен."
     cmd = [sys.executable, str(ROOT / "scripts" / "screen_news_titles_groq.py"),
            "--db", str(db_path), "--team", team, "--days", str(days),
-           "--models", model, "--force"]
+           "--models", model]
+    if sport:
+        cmd.extend(("--sport", sport))
     try:
         result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=180,
@@ -248,8 +253,20 @@ def run_news_screen(db_path: Path, team: str, days: int, model: str) -> str | No
     return None
 
 
+def _same_odds_team(a: str, b: str, sport: str) -> bool:
+    """Handle NBA/NHL city abbreviations without mapping provider team IDs."""
+    left = re.findall(r"[\w]+", a.casefold())
+    right = re.findall(r"[\w]+", b.casefold())
+    if left == right:
+        return True
+    # Examples: New York Rangers / NY Rangers, Los Angeles Lakers / LA Lakers.
+    # Require BOTH opponents and kickoff to match before accepting the event.
+    return (sport in {"hockey", "basketball"} and bool(left and right)
+            and len(left[-1]) >= 4 and left[-1] == right[-1])
+
+
 def _verified_odds_matches(db: sqlite3.Connection, match: dict, provider: str) -> list[str]:
-    """Verify *both* participant names and kickoff before linking bulk odds."""
+    """Verify both opponents and kickoff; no shared external IDs required."""
     rows = db.execute("""SELECT external_id,home_name,away_name,kickoff_utc
         FROM odds_events WHERE provider=? AND sport=?""", (provider, match["sport"])).fetchall()
     target_time = parse_utc(match["kickoff_utc"])
@@ -259,8 +276,8 @@ def _verified_odds_matches(db: sqlite3.Connection, match: dict, provider: str) -
     for row in rows:
         event_time = parse_utc(row["kickoff_utc"])
         if (event_time and abs((target_time - event_time).total_seconds()) <= 900
-                and (row["home_name"] or "").casefold().strip() == match["home"].casefold().strip()
-                and (row["away_name"] or "").casefold().strip() == match["away"].casefold().strip()):
+                and _same_odds_team(row["home_name"] or "", match["home"], match["sport"])
+                and _same_odds_team(row["away_name"] or "", match["away"], match["sport"])):
             matches.append(row["external_id"])
     return matches
 
@@ -278,13 +295,20 @@ def refresh_match_odds(db_path: Path, match_id: int) -> str:
         api_id = api_sports_match_id(db, match_id)
         api_key = os.environ.get("API_SPORTS_KEY", "").strip()
         alt_key = os.environ.get("THE_ODDS_API_KEY", "").strip()
+        cached = latest_odds(db, match_id)
+        if cached and cached["quote_count"]:
+            fetched = parse_utc(cached["fetched_at"])
+            if fetched and datetime.now(timezone.utc) - fetched < timedelta(minutes=30):
+                return "Показаны сохранённые коэффициенты (получены менее 30 минут назад)."
         problem = ""
         if api_id and api_key and not api_key.startswith("your_"):
             try:
                 api = ApiClient("api-sports", api_key, max_requests=1, delay=0, timeout=25)
                 events, quotes = collect_api_sports(db, api, match["sport"],
                                                     api_id, None, None, None)
-                return f"API-Sports: получено событий {events}, коэффициентов {quotes}."
+                if quotes:
+                    return f"API-Sports: получено событий {events}, коэффициентов {quotes}."
+                problem = "API-Sports: котировок для матча пока нет. "
             except (RuntimeError, ValueError, urllib.error.URLError) as exc:
                 problem = "API-Sports: " + str(exc)[:160] + ". "
 
@@ -292,19 +316,34 @@ def refresh_match_odds(db_path: Path, match_id: int) -> str:
                                             (match["competition"] or "").casefold().strip()))
         if league_key and alt_key and not alt_key.startswith("your_"):
             try:
-                api = ApiClient("the-odds-api", alt_key, max_requests=1, delay=0,
-                                timeout=25)
-                events, quotes = collect_the_odds_api(db, api, match["sport"],
-                                                      league_key, None,
-                                                      "h2h,spreads,totals", "eu")
+                cache_key = "odds_league_last_fetch:" + league_key
+                cache_row = db.execute("SELECT value FROM bot_metadata WHERE key=?",
+                                       (cache_key,)).fetchone()
+                cached_at = parse_utc(cache_row[0]) if cache_row else None
+                recently_loaded = (cached_at is not None and
+                                   datetime.now(timezone.utc) - cached_at < timedelta(minutes=30))
+                if not recently_loaded:
+                    api = ApiClient("the-odds-api", alt_key, max_requests=1, delay=0,
+                                    timeout=25)
+                    events, quotes = collect_the_odds_api(db, api, match["sport"],
+                                                          league_key, None,
+                                                          "h2h,spreads,totals", "eu")
+                    db.execute("""INSERT INTO bot_metadata(key,value) VALUES(?,?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                               (cache_key, datetime.now(timezone.utc).isoformat()))
+                    db.commit()
                 matches = _verified_odds_matches(db, match, "the-odds-api")
                 if len(matches) == 1:
                     link_verified_event(db, "the-odds-api", match["sport"],
                                         matches[0], match_id)
                     db.commit()
-                    return f"The Odds API: загружено {events} событий / {quotes} котировок; матч сопоставлен."
-                return (f"The Odds API: загружено {events} событий, но не найдено единственное "
-                        "точное совпадение команд и времени. Привязка не выполнена.")
+                    return ("The Odds API: совпадение по двум командам и времени; "
+                            + ("использован кеш лиги." if recently_loaded else "коэффициенты обновлены."))
+                if not matches:
+                    return ("The Odds API: в доступных котировках лиги пока нет этого матча "
+                            "(или отличается время начала). "
+                            + ("Использован кеш лиги." if recently_loaded else "Данные лиги сохранены."))
+                return "The Odds API: неоднозначное совпадение; коэффициенты не привязаны."
             except (RuntimeError, ValueError, urllib.error.URLError) as exc:
                 problem += "The Odds API: " + str(exc)[:160] + ". "
         if problem:
@@ -397,7 +436,8 @@ class Bot:
             return
         self.send(chat_id, f"📰 Запрашиваю Groq: отбираю заголовки за {self.news_days} дней "
                   f"для {safe_html(team['name'])}. Это может занять минуту…")
-        error = self.news_runner(self.db_path, team["name"], self.news_days, self.news_model)
+        error = self.news_runner(self.db_path, team["name"], self.news_days,
+                                 self.news_model, team["sport"])
         if error:
             self.send(chat_id, "⚠️ " + safe_html(error), keyboard(
                 [button("↩️ К команде", f"t:{team_id}")]))
