@@ -7,13 +7,17 @@ from __future__ import annotations
 import sqlite3
 import sys
 import unittest
+import io
+import os
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/"scripts"))
 
 from catalog_db import import_fixture, init_catalog
-from collect_odds import collect_api_sports, collect_odds_api_io, collect_the_odds_api
+from collect_odds import collect_api_sports, collect_odds_api_io, collect_the_odds_api, main
 from odds_store import init_odds, link_verified_event, save_event
 
 
@@ -143,6 +147,23 @@ class OddsTests(unittest.TestCase):
         self.assertEqual(match,self.db.execute("""
             SELECT match_id FROM odds_events WHERE provider='the-odds-api'
         """).fetchone()[0])
+
+
+class MissingOddsApiIoKeyTests(unittest.TestCase):
+    def test_unconfigured_odds_api_io_is_skipped_without_requests_or_db_access(self):
+        for key in ("", "your_odds_api_io_key_here", "   "):
+            with self.subTest(key=key), \
+                 patch.dict(os.environ, {"ODDS_API_IO_KEY": key}, clear=True), \
+                 patch("collect_odds.load_local_env"), \
+                 patch("collect_odds.open_db") as open_db, \
+                 patch("collect_odds.ApiClient") as client, \
+                 patch.object(sys,"argv",["collect_odds.py","--provider","odds-api-io",
+                                          "--sport","football"]), \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(0, main())
+                self.assertIn("SKIP: Odds-API.io disabled", output.getvalue())
+                open_db.assert_not_called()
+                client.assert_not_called()
 
 
 if __name__=="__main__":

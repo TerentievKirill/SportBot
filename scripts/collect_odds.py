@@ -319,8 +319,6 @@ def main() -> int:
                 raise ValueError("The Odds API needs its --league key, e.g. soccer_epl")
             if args.all_markets and (args.provider != "the-odds-api" or not args.event_id):
                 raise ValueError("--all-markets requires --provider the-odds-api and --event-id")
-            if args.provider == "odds-api-io" and not args.bookmakers:
-                raise ValueError("Odds-API.io needs --bookmakers, e.g. Bet365,Unibet")
             print(f"Provider: {args.provider}; sport: {sport}; max requests: {args.max_requests}")
             if args.provider == "the-odds-api":
                 print("Bulk: entire current round, h2h/spreads/totals; extra markets per event")
@@ -335,9 +333,15 @@ def main() -> int:
             key_name = {"api-sports":"API_SPORTS_KEY",
                         "the-odds-api":"THE_ODDS_API_KEY",
                         "odds-api-io":"ODDS_API_IO_KEY"}[args.provider]
-            key = os.environ.get(key_name)
-            if not key:
+            key = os.environ.get(key_name, "").strip()
+            if args.provider == "odds-api-io" and (not key or key.lower().startswith("your_")):
+                print("SKIP: Odds-API.io disabled (ODDS_API_IO_KEY is empty or a placeholder); "
+                      "no API requests made")
+                return 0
+            if not key or key.lower().startswith("your_"):
                 raise ValueError("Missing "+key_name+" in .env")
+            if args.provider == "odds-api-io" and not args.bookmakers:
+                raise ValueError("Odds-API.io needs --bookmakers, e.g. Bet365,Unibet")
             with open_db(Path(args.db)) as db:
                 api = ApiClient(args.provider,key,args.max_requests,args.delay,args.timeout)
                 if args.provider == "api-sports":

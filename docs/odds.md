@@ -17,7 +17,7 @@ It is not evidence that all supported leagues, bookmakers or markets are availab
 |---|---|---|---|
 | **API-Sports** | Football by date, up to **10 matches per page**; other supported sports by `--league` + `--season` | All betting markets returned for those events | Every page is a request. Free-tier date/season and odds availability can be restricted; tennis is not integrated. |
 | **The Odds API** | One request per league (`--league soccer_epl`) | All currently priced events in that league for featured markets: `h2h`, `spreads`, `totals`; optionally `outrights` | Extra markets require `--event-id` and per-event requests. **Credits depend on markets/regions**, not just HTTP calls. |
-| **Odds-API.io** | Discover upcoming events with `/events`, then up to **10 events per `/odds/multi` request** | When `--markets` is omitted, all markets that the selected bookmakers and account actually expose | Requires accessible bookmakers on your plan; discovery is a separate request. |
+| **Odds-API.io** | Discover upcoming events with `/events`, then up to **10 events per `/odds/multi` request** | When `--markets` is omitted, all markets that the selected bookmakers and account actually expose | **New free keys are paused**. Optional paid provider; discovery is a separate request. |
 
 The Odds API and Odds-API.io are **different services**, with different keys and pricing. No provider offers a guaranteed free full all-sports/all-bookmakers/all-markets download.
 
@@ -34,6 +34,8 @@ Copy-Item .env.example .env
 | API-Sports | `API_SPORTS_KEY` | [API-Sports dashboard](https://dashboard.api-sports.io/) |
 | The Odds API | `THE_ODDS_API_KEY` | [The Odds API](https://the-odds-api.com/) |
 | Odds-API.io | `ODDS_API_IO_KEY` | [Odds-API.io](https://odds-api.io/) |
+
+Leave `ODDS_API_IO_KEY=` empty unless you already have a working key or purchase a paid plan. An empty key or unchanged `your_...` placeholder makes the Odds-API.io collector print `SKIP` and exit successfully **without any HTTP calls or database writes**. Neither the Telegram bot nor the normal schedule/news synchronizers request Odds-API.io automatically.
 
 **Never commit `.env` or paste secret values into documentation, screenshots or issue reports.** The developer's keys are for research only; the customer must obtain their own production keys.
 
@@ -82,6 +84,8 @@ python scripts/collect_odds.py --provider the-odds-api --league soccer_epl --eve
 The last example makes up to **two HTTP calls**, but may consume **many credits** if the event exposes numerous markets. Stop and assess the per-request credit estimate in the console before running on a paid account. `--all-markets` is supported **only with** `--event-id` on The Odds API; it does not bulk-fetch all exotic markets for the whole league.
 
 ### 3. Odds-API.io
+
+This provider is optional and requires an existing working key or a paid subscription. **New free keys are not being issued.** The following examples are for users with access only; with no configured key, collection is skipped safely.
 
 ```powershell
 # One discovery request, then odds in batches of 10 matches.

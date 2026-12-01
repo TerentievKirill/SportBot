@@ -25,7 +25,7 @@ The base image is Python 3.12; `groq==1.7.0` is installed for AI-news experiment
 | `SPORTSAPI_APP_KEY` | SportsAPI.app |
 | `GROQ_API_KEY` | GroqCloud (not Grok) |
 | `THE_ODDS_API_KEY` | The Odds API |
-| `ODDS_API_IO_KEY` | Odds-API.io |
+| `ODDS_API_IO_KEY` | Odds-API.io (optional; leave empty to disable) |
 | `TELEGRAM_BOT_TOKEN` | Telegram @BotFather token |
 | `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated user IDs authorized for the paid API buttons |
 

@@ -30,7 +30,7 @@ Python 3 is required; the basic collectors use the standard library. For the Gro
 | `SPORTSAPI_APP_KEY` | [SportsAPI.app](https://sportsapi.app/) | `collect_sportsapi_app.py`, `fill_database.py` | Broader schedule backfill and team/player search for five sports. **Not** the same as SportAPI.ai. |
 | `GROQ_API_KEY` | [GroqCloud](https://console.groq.com/) | `screen_news_titles_groq.py`, `probe_news_groq.py`, `analyze_match.py` | LLM requests; Groq is **not** Grok (xAI). |
 | `THE_ODDS_API_KEY` | [The Odds API](https://the-odds-api.com/) | `collect_odds.py` | Bulk main betting markets by league; extra markets per event. |
-| `ODDS_API_IO_KEY` | [Odds-API.io](https://odds-api.io/) | `collect_odds.py` | Bulk bookmaker odds for batches of up to 10 events. |
+| `ODDS_API_IO_KEY` | [Odds-API.io](https://odds-api.io/) | `collect_odds.py` | Optional paid provider (new free keys paused). Leave empty: collector skips it without network calls. |
 
 See [.env.example](../.env.example) for exact variable spellings. **Actual key values are not stored in documentation.** No new registration is needed for keys you already own. Configure keys for only the provider being used; there is no requirement to register with all services.
 
