@@ -13,10 +13,14 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 - `odds_snapshots`: append-only raw odds JSON per provider/event/time
 - `odds_quotes`: searchable bookmaker/market/outcome/price rows tied to one snapshot
 - `news_sources`, `news_articles`, `news_article_sources`, `news_article_teams`
+- `news_ai_screenings`: selected/uncertain/rejected headline IDs per team and Groq model
+- `bot_sessions`: selected sport and team for each authorized Telegram user
+- `bot_metadata`: Telegram long-polling update offset so restarts resume safely
 
 One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A new SportsAPI.app importer may automatically verify an exact cross-provider fixture when sport, both participants in order and kickoff (within 15 minutes) agree uniquely; then it links both providers' match/team/player IDs and the identically named competition. All other identities remain isolated for manual inspection.
 
 News links are technical **mentions** and do not establish that a claim about injury or availability is true.
+The Telegram news button re-runs title screening on demand; its saved decisions are **not** verified medical or transfer facts. See [Telegram demo](telegram.md).
 
 Odd quotes are observed bookmaker *prices*, not win probabilities calculated by SportBot, and do not represent stake volume. Missing markets do not imply a bookmaker offers no bets at all.
 

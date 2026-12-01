@@ -11,3 +11,17 @@ services:
     working_dir: /app
     init: true
     restart: "no"
+
+  bot:
+    build:
+      context: .
+    image: sportbot:local
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+    working_dir: /app
+    init: true
+    command: ["python", "scripts/telegram_bot.py"]
+    restart: unless-stopped

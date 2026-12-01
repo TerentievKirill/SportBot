@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""SportBot Telegram demo: four sports, canonical teams, on-demand AI/odds.
+
+Pure Bot API long polling: no extra Telegram Python SDK or webhook required.
+AI screening and odds requests happen ONLY when the corresponding button is pressed.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from bot_data import (SPORTS, api_sports_match_id, connect, find_teams, get_match,
+                      get_offset, get_team, latest_odds, parse_utc, screened_news,
+                      session, set_offset, set_sport, set_team, upcoming_matches)
+from collect_odds import (ApiClient, collect_api_sports, collect_the_odds_api)
+from odds_store import link_verified_event
+from probe_api_sports import load_local_env
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB = ROOT / "data" / "sportbot.sqlite3"
+SPORT_NAMES = {"football": "⚽ Футбол", "hockey": "🏒 Хоккей",
+               "basketball": "🏀 Баскетбол", "volleyball": "🏐 Волейбол"}
+# Featured-market fallback when API-Sports has no VERIFIED match ID.
+# No fuzzy league guessing: unknown leagues are not queried by this method.
+THE_ODDS_LEAGUES = {
+    ("football", "premier league"): "soccer_epl",
+    ("hockey", "nhl"): "icehockey_nhl",
+    ("basketball", "nba"): "basketball_nba",
+}
+
+
+def safe_html(value: object) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def button(label: str, callback: str) -> dict:
+    return {"text": label[:55], "callback_data": callback}
+
+
+def keyboard(*rows: list[dict]) -> dict:
+    return {"inline_keyboard": list(rows)}
+
+
+def format_kickoff(value: str | None, tz_name: str) -> str:
+    dt = parse_utc(value)
+    if dt is None:
+        return "дата неизвестна"
+    try:
+        local = dt.astimezone(ZoneInfo(tz_name))
+        return f"{local:%d.%m %H:%M} ({tz_name})"
+    except ZoneInfoNotFoundError:
+        return f"{dt:%d.%m %H:%M} UTC"
+
+
+class TelegramAPI:
+    """Small JSON-only wrapper; never logs the Telegram token or URL."""
+
+    def __init__(self, token: str) -> None:
+        self._base = "https://api.telegram.org/bot" + token + "/"
+
+    def call(self, method: str, payload: dict, *, timeout: int = 40):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(
+            self._base + method, data=body, method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8",
+                     "User-Agent": "SportBotDemo/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                answer = json.load(response)
+        except urllib.error.HTTPError as exc:
+            # Do not interpolate HTTPError: it contains the URL with our token.
+            raise RuntimeError(f"Telegram API HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError("Telegram network unavailable") from None
+        if not isinstance(answer, dict) or not answer.get("ok"):
+            reason = answer.get("description", "unknown response") if isinstance(answer, dict) else "invalid JSON"
+            raise RuntimeError("Telegram API: " + str(reason)[:180])
+        return answer.get("result")
+
+
+def run_news_screen(db_path: Path, team: str, days: int, model: str) -> str | None:
+    """Force a NEW Groq request on every news-button click; persist ID decisions."""
+    if not os.environ.get("GROQ_API_KEY", "").strip().startswith("gsk_"):
+        return "GROQ_API_KEY не настроен."
+    cmd = [sys.executable, str(ROOT / "scripts" / "screen_news_titles_groq.py"),
+           "--db", str(db_path), "--team", team, "--days", str(days),
+           "--models", model, "--force"]
+    try:
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=180,
+                                check=False)
+    except subprocess.TimeoutExpired:
+        return "Groq не ответил за 3 минуты."
+    except OSError as exc:
+        return "Не удалось запустить анализ новостей: " + str(exc)[:150]
+    if result.returncode != 0:
+        print("Groq screening error: " + (result.stderr or result.stdout)[-700:], flush=True)
+        return "Groq вернул ошибку. Проверь ключ, лимиты и логи контейнера."
+    print("Groq title screening completed for " + team, flush=True)
+    return None
+
+
+def _verified_odds_matches(db: sqlite3.Connection, match: dict, provider: str) -> list[str]:
+    """Verify *both* participant names and kickoff before linking bulk odds."""
+    rows = db.execute("""SELECT external_id,home_name,away_name,kickoff_utc
+        FROM odds_events WHERE provider=? AND sport=?""", (provider, match["sport"])).fetchall()
+    target_time = parse_utc(match["kickoff_utc"])
+    if not target_time or not match["home"] or not match["away"]:
+        return []
+    matches = []
+    for row in rows:
+        event_time = parse_utc(row["kickoff_utc"])
+        if (event_time and abs((target_time - event_time).total_seconds()) <= 900
+                and (row["home_name"] or "").casefold().strip() == match["home"].casefold().strip()
+                and (row["away_name"] or "").casefold().strip() == match["away"].casefold().strip()):
+            matches.append(row["external_id"])
+    return matches
+
+
+def refresh_match_odds(db_path: Path, match_id: int) -> str:
+    """Fetch fresh odds on click: API-Sports exact ID, else a small known-league fallback.
+
+    No external bookmaker ID is linked to a canonical match on name alone.
+    """
+    load_local_env()
+    with closing(connect(db_path)) as db:
+        match = get_match(db, match_id)
+        if not match:
+            return "Матч отсутствует в базе."
+        api_id = api_sports_match_id(db, match_id)
+        api_key = os.environ.get("API_SPORTS_KEY", "").strip()
+        alt_key = os.environ.get("THE_ODDS_API_KEY", "").strip()
+        problem = ""
+        if api_id and api_key and not api_key.startswith("your_"):
+            try:
+                api = ApiClient("api-sports", api_key, max_requests=1, delay=0, timeout=25)
+                events, quotes = collect_api_sports(db, api, match["sport"],
+                                                    api_id, None, None, None)
+                return f"API-Sports: получено событий {events}, коэффициентов {quotes}."
+            except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+                problem = "API-Sports: " + str(exc)[:160] + ". "
+
+        league_key = THE_ODDS_LEAGUES.get((match["sport"],
+                                            (match["competition"] or "").casefold().strip()))
+        if league_key and alt_key and not alt_key.startswith("your_"):
+            try:
+                api = ApiClient("the-odds-api", alt_key, max_requests=1, delay=0,
+                                timeout=25)
+                events, quotes = collect_the_odds_api(db, api, match["sport"],
+                                                      league_key, None,
+                                                      "h2h,spreads,totals", "eu")
+                matches = _verified_odds_matches(db, match, "the-odds-api")
+                if len(matches) == 1:
+                    link_verified_event(db, "the-odds-api", match["sport"],
+                                        matches[0], match_id)
+                    db.commit()
+                    return f"The Odds API: загружено {events} событий / {quotes} котировок; матч сопоставлен."
+                return (f"The Odds API: загружено {events} событий, но не найдено единственное "
+                        "точное совпадение команд и времени. Привязка не выполнена.")
+            except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+                problem += "The Odds API: " + str(exc)[:160] + ". "
+        if problem:
+            return problem.strip()
+        if not api_id and not league_key:
+            return "Нет подтверждённого API-Sports ID этого матча и подходящего массового рынка The Odds API."
+        if not api_id and league_key:
+            return "Нет API-Sports ID; для резервного поиска нужен THE_ODDS_API_KEY."
+        return "Нужен API_SPORTS_KEY (или доступный The Odds API)."
+
+
+class Bot:
+    def __init__(self, api: TelegramAPI, db_path: Path, allowed_ids: set[int],
+                 *, news_days: int = 14, news_model: str = "openai/gpt-oss-20b",
+                 tz_name: str = "Asia/Almaty", news_runner=run_news_screen,
+                 odds_runner=refresh_match_odds) -> None:
+        self.api, self.db_path = api, db_path
+        self.allowed_ids = allowed_ids
+        self.news_days, self.news_model, self.tz_name = news_days, news_model, tz_name
+        self.news_runner, self.odds_runner = news_runner, odds_runner
+
+    def send(self, chat_id: int, text: str, buttons: dict | None = None) -> None:
+        payload = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                   "disable_web_page_preview": True}
+        if buttons:
+            payload["reply_markup"] = buttons
+        self.api.call("sendMessage", payload)
+
+    def sport_menu(self, chat_id: int) -> None:
+        self.send(chat_id, "🏟 <b>SportBot — исследовательский прототип</b>\n"
+                  "Выбери вид спорта:", keyboard(
+                      [button("⚽ Футбол", "s:football"), button("🏒 Хоккей", "s:hockey")],
+                      [button("🏀 Баскетбол", "s:basketball"),
+                       button("🏐 Волейбол", "s:volleyball")]))
+
+    def search_prompt(self, chat_id: int, sport: str) -> None:
+        self.send(chat_id, f"{SPORT_NAMES[sport]}\n\nНапиши название команды <b>как в базе</b>. "
+                  "Без перевода и транслитерации. Например: <code>Chelsea</code>.",
+                  keyboard([button("↩️ Другой спорт", "sports")]))
+
+    def show_team(self, chat_id: int, user_id: int, team_id: int) -> None:
+        with closing(connect(self.db_path)) as db:
+            team = get_team(db, team_id)
+            if not team or team["sport"] not in SPORTS:
+                self.send(chat_id, "Команда не найдена. Выбери спорт заново.")
+                return
+            set_team(db, user_id, team_id)
+            matches = upcoming_matches(db, team_id)
+        title = f"<b>{safe_html(team['name'])}</b> — {SPORT_NAMES[team['sport']]}"
+        text = title + "\n\n<b>Ближайшие матчи (45 дней)</b>"
+        rows = []
+        if not matches:
+            text += "\nПока нет матчей в нашем расписании. Это может быть пробел источника."
+        for item in matches:
+            opponent = item["away"] if item["home_team_id"] == team_id else item["home"]
+            label = f"{format_kickoff(item['kickoff_utc'], self.tz_name).split(' (')[0]} · {opponent or '?'}"
+            rows.append([button("🏟 " + label, f"m:{item['id']}")])
+        rows.extend([[button("📰 Получить новости (Groq)", f"n:{team_id}")],
+                     [button("🔎 Искать другую команду", "search"),
+                      button("↩️ Виды спорта", "sports")]])
+        self.send(chat_id, text, {"inline_keyboard": rows})
+
+    def show_match(self, chat_id: int, match_id: int) -> None:
+        with closing(connect(self.db_path)) as db:
+            match = get_match(db, match_id)
+            if not match or match["sport"] not in SPORTS:
+                self.send(chat_id, "Матч не найден.")
+                return
+            providers = [row[0] for row in db.execute(
+                "SELECT provider FROM match_external_ids WHERE match_id=? ORDER BY provider",
+                (match_id,))]
+        msg = (f"🏟 <b>{safe_html(match['home'])} — {safe_html(match['away'])}</b>\n"
+               f"🏆 {safe_html(match['competition'] or 'Турнир не указан')}\n"
+               f"⏰ {safe_html(format_kickoff(match['kickoff_utc'], self.tz_name))}\n"
+               f"Статус: {safe_html(match['status'] or 'неизвестен')}\n"
+               f"Источники расписания: {safe_html(', '.join(providers) or 'нет')}\n\n"
+               "Коэффициенты и их актуальность проверяем отдельным запросом.")
+        self.send(chat_id, msg, keyboard(
+            [button("💰 Загрузить коэффициенты", f"o:{match_id}")],
+            [button("↩️ К команде", "back"), button("🏟 Виды спорта", "sports")]))
+
+    def show_news(self, chat_id: int, team_id: int) -> None:
+        with closing(connect(self.db_path)) as db:
+            team = get_team(db, team_id)
+        if not team:
+            self.send(chat_id, "Команда не найдена.")
+            return
+        self.send(chat_id, f"📰 Запрашиваю Groq: отбираю заголовки за {self.news_days} дней "
+                  f"для {safe_html(team['name'])}. Это может занять минуту…")
+        error = self.news_runner(self.db_path, team["name"], self.news_days, self.news_model)
+        if error:
+            self.send(chat_id, "⚠️ " + safe_html(error), keyboard(
+                [button("↩️ К команде", f"t:{team_id}")]))
+            return
+        with closing(connect(self.db_path)) as db:
+            news = screened_news(db, team["name"], self.news_model,
+                                 days=self.news_days, limit=8)
+        text = f"📰 <b>{safe_html(team['name'])}: отобранные Groq новости</b>\n"
+        text += (f"За последние {self.news_days} дней: {len(news)} показано.\n"
+                 "Отбор выполнен по заголовкам; факты нужно проверять в статьях.\n")
+        if not news:
+            text += "\nПодходящих заголовков не найдено (или архив новостей пуст)."
+        for row in news:
+            title = safe_html((row["title"] or "Без названия")[:110])
+            url = str(row["canonical_url"] or "")
+            if urlsplit(url).scheme == "https":
+                title = f'<a href="{safe_html(url)}">{title}</a>'
+            category = safe_html(row["category"] or "событие")
+            text += f"\n• [{category}] {title}"
+        self.send(chat_id, text, keyboard(
+            [button("🔄 Ещё раз запросить Groq", f"n:{team_id}")],
+            [button("↩️ К команде", f"t:{team_id}")]))
+
+    def show_odds(self, chat_id: int, match_id: int, page: int = 0,
+                  *, refresh: bool = False) -> None:
+        note = ""
+        if refresh:
+            self.send(chat_id, "💰 Запрашиваю свежие коэффициенты у провайдера…")
+            note = self.odds_runner(self.db_path, match_id)
+        with closing(connect(self.db_path)) as db:
+            match, odds = get_match(db, match_id), latest_odds(db, match_id)
+        if not match:
+            self.send(chat_id, "Матч не найден.")
+            return
+        text = (f"💰 <b>{safe_html(match['home'])} — {safe_html(match['away'])}</b>\n"
+                + (safe_html(note) + "\n" if note else ""))
+        if not odds or not odds["quote_count"]:
+            text += "\nНет сохранённых коэффициентов для этого матча."
+            self.send(chat_id, text, keyboard(
+                [button("🔄 Повторить запрос", f"o:{match_id}")],
+                [button("↩️ К матчу", f"m:{match_id}")]))
+            return
+        text += (f"\nИсточник: {safe_html(odds['provider'])}; получено: "
+                 f"{safe_html(odds['fetched_at'])} UTC\n"
+                 f"Котировок: {odds['quote_count']}; "
+                 f"рынков/букмекеров: {odds['group_count']} / {odds['bookmaker_count']}\n"
+                 "<i>Это цены букмекеров, не вероятности нашей модели.</i>\n")
+        page_size = 5
+        total_pages = (len(odds["groups"]) + page_size - 1) // page_size
+        page = min(max(0, page), max(0, total_pages - 1))
+        for group in odds["groups"][page * page_size:(page + 1) * page_size]:
+            outcomes = []
+            for value in group["outcomes"][:5]:
+                selection = str(value["name"])
+                if value["line"] is not None:
+                    selection += " " + str(value["line"])
+                outcomes.append(f"{safe_html(selection[:45])}: <b>{value['price']:g}</b>")
+            text += ("\n<b>" + safe_html(group["bookmaker"][:35]) + " — "
+                     + safe_html(group["market"][:65]) + "</b>\n"
+                     + "; ".join(outcomes) + "\n")
+        rows = []
+        if total_pages > 1:
+            controls = []
+            if page > 0:
+                controls.append(button("◀️", f"p:{match_id}:{page - 1}"))
+            controls.append(button(f"{page + 1}/{total_pages}", f"p:{match_id}:{page}"))
+            if page + 1 < total_pages:
+                controls.append(button("▶️", f"p:{match_id}:{page + 1}"))
+            rows.append(controls)
+        rows.append([button("🔄 Загрузить свежие", f"o:{match_id}")])
+        rows.append([button("↩️ К матчу", f"m:{match_id}")])
+        self.send(chat_id, text, {"inline_keyboard": rows})
+
+    def handle_update(self, update: dict) -> None:
+        callback = update.get("callback_query")
+        message = (callback or {}).get("message") if callback else update.get("message")
+        if not message or message.get("chat", {}).get("type") != "private":
+            return
+        chat_id = int(message["chat"]["id"])
+        sender = (callback or update.get("message") or {}).get("from") or {}
+        user_id = int(sender.get("id") or 0)
+        if callback:
+            # Telegram clients keep the spinner until we acknowledge the callback.
+            self.api.call("answerCallbackQuery", {"callback_query_id": callback["id"]})
+        if user_id not in self.allowed_ids:
+            self.send(chat_id, f"🔒 Этот прототип закрыт. Твой Telegram ID: <code>{user_id}</code>.\n"
+                      "Добавь его в TELEGRAM_ALLOWED_USER_IDS в .env и перезапусти бота.")
+            return
+        if callback:
+            data = str(callback.get("data") or "")
+            if data == "sports":
+                return self.sport_menu(chat_id)
+            if data == "search":
+                with closing(connect(self.db_path)) as db:
+                    sport = session(db, user_id)["sport"]
+                return self.search_prompt(chat_id, sport) if sport in SPORTS else self.sport_menu(chat_id)
+            if data == "back":
+                with closing(connect(self.db_path)) as db:
+                    team_id = session(db, user_id)["team_id"]
+                return self.show_team(chat_id, user_id, team_id) if team_id else self.sport_menu(chat_id)
+            if data.startswith("s:"):
+                sport = data[2:]
+                if sport not in SPORTS:
+                    return self.sport_menu(chat_id)
+                with closing(connect(self.db_path)) as db:
+                    set_sport(db, user_id, sport)
+                return self.search_prompt(chat_id, sport)
+            action, sep, argument = data.partition(":")
+            if not sep:
+                return self.sport_menu(chat_id)
+            parts = argument.split(":")
+            if not parts[0].isdigit() or (len(parts) > 1 and not parts[1].isdigit()):
+                return self.send(chat_id, "Кнопка устарела. /start")
+            entity_id = int(parts[0])
+            if action == "t":
+                return self.show_team(chat_id, user_id, entity_id)
+            with closing(connect(self.db_path)) as db:
+                selected = session(db, user_id)["team_id"]
+                match = get_match(db, entity_id) if action in ("m", "o", "p") else None
+            if action == "n" and selected == entity_id:
+                return self.show_news(chat_id, entity_id)
+            if action in ("m", "o", "p") and match and selected in (
+                    match["home_team_id"], match["away_team_id"]):
+                if action == "m":
+                    return self.show_match(chat_id, entity_id)
+                if action == "o":
+                    return self.show_odds(chat_id, entity_id, refresh=True)
+                return self.show_odds(chat_id, entity_id,
+                                      page=int(parts[1]) if len(parts) > 1 else 0)
+            return self.send(chat_id, "Выбери команду заново: /start")
+
+        content = (message.get("text") or "").strip()
+        if content.startswith("/start") or content.startswith("/menu") or content.startswith("/help"):
+            return self.sport_menu(chat_id)
+        with closing(connect(self.db_path)) as db:
+            sport = session(db, user_id)["sport"]
+            matches = find_teams(db, sport, content) if sport else []
+        if not sport:
+            return self.sport_menu(chat_id)
+        if not content or content.startswith("/"):
+            return self.search_prompt(chat_id, sport)
+        if not matches:
+            return self.send(chat_id, f"Не нашёл <code>{safe_html(content[:80])}</code> "
+                             f"в разделе {SPORT_NAMES[sport]}.\n"
+                             "Проверь название по нашей БД; перевода и исправления ввода нет.",
+                             keyboard([button("↩️ Виды спорта", "sports")]))
+        rows = [[button(f"{team['name']} · #{team['id']} "
+                        f"({team['providers'] or 'без ID источника'})",
+                        f"t:{team['id']}")] for team in matches]
+        rows.append([button("↩️ Виды спорта", "sports")])
+        self.send(chat_id, f"Найдено команд: {len(matches)}. Выбери нужную:",
+                  {"inline_keyboard": rows})
+
+
+def allowed_users(value: str) -> set[int]:
+    try:
+        return {int(piece.strip()) for piece in value.replace(";", ",").split(",")
+                if piece.strip()}
+    except ValueError as exc:
+        raise ValueError("TELEGRAM_ALLOWED_USER_IDS must contain numeric IDs") from exc
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="SportBot four-sport Telegram demo")
+    parser.add_argument("--db", default=str(DEFAULT_DB))
+    parser.add_argument("--poll-timeout", type=int, default=25)
+    parser.add_argument("--news-days", type=int, default=14)
+    parser.add_argument("--news-model", choices=["openai/gpt-oss-20b", "openai/gpt-oss-120b"],
+                        default="openai/gpt-oss-20b")
+    parser.add_argument("--timezone", default="Asia/Almaty")
+    parser.add_argument("--check", action="store_true", help="Check local DB/config without Telegram calls")
+    args = parser.parse_args()
+    if not 1 <= args.poll_timeout <= 50 or not 1 <= args.news_days <= 90:
+        parser.error("Invalid timeout or news lookback")
+    load_local_env()
+    try:
+        allowed = allowed_users(os.environ.get("TELEGRAM_ALLOWED_USER_IDS", ""))
+    except ValueError as exc:
+        parser.error(str(exc))
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    with closing(connect(Path(args.db))) as db:
+        team_count = db.execute("SELECT COUNT(*) FROM teams WHERE sport IN (?,?,?,?)", SPORTS).fetchone()[0]
+        match_count = db.execute("SELECT COUNT(*) FROM canonical_matches WHERE sport IN (?,?,?,?)", SPORTS).fetchone()[0]
+        offset = get_offset(db)
+    print(f"Catalog: {team_count} teams, {match_count} matches across four sports; "
+          f"allowed Telegram IDs: {len(allowed)}; token configured: {bool(token and not token.startswith('your_'))}",
+          flush=True)
+    if args.check:
+        return 0
+    if not token or token.startswith("your_"):
+        parser.error("Set TELEGRAM_BOT_TOKEN in .env (get it from @BotFather)")
+    if not allowed:
+        print("No TELEGRAM_ALLOWED_USER_IDS configured: /start will show your ID, "
+              "but will not execute any paid provider calls.", flush=True)
+    api = TelegramAPI(token)
+    bot = Bot(api, Path(args.db), allowed, news_days=args.news_days,
+              news_model=args.news_model, tz_name=args.timezone)
+    print("Telegram long polling started (no webhook).", flush=True)
+    while True:
+        try:
+            updates = api.call("getUpdates", {"offset": offset, "timeout": args.poll_timeout,
+                                             "allowed_updates": ["message", "callback_query"]},
+                               timeout=args.poll_timeout + 15)
+            for update in updates:
+                update_id = int(update["update_id"])
+                if update_id < offset:
+                    continue
+                try:
+                    bot.handle_update(update)
+                except (ValueError, RuntimeError, sqlite3.Error, OSError) as exc:
+                    print(f"Telegram update {update_id} failed: {type(exc).__name__}: {str(exc)[:250]}",
+                          flush=True)
+                # Store offset to avoid charging a provider twice after a restart.
+                offset = update_id + 1
+                with closing(connect(Path(args.db))) as db:
+                    set_offset(db, offset)
+        except KeyboardInterrupt:
+            print("Telegram bot stopped.")
+            return 0
+        except (RuntimeError, OSError, ValueError, sqlite3.Error) as exc:
+            print("Polling failed: " + str(exc)[:250], flush=True)
+            time.sleep(3)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 # SportBot in Docker (Windows PowerShell)
 
-The first stage of SportBot currently consists of **CLI collectors**, not an always-on Telegram bot. The Compose service is therefore a **one-shot runner**, not a daemon: `docker compose run --rm` starts the selected script, saves results and exits. No ports are exposed.
+SportBot has two Compose services: **`sportbot`** is a one-shot CLI collector, and **`bot`** is the Telegram demonstration interface (continuous long polling). No ports are exposed. Full bot setup: [Telegram demo](telegram.md).
 
 ## First run
 
@@ -16,7 +16,7 @@ docker compose build
 docker compose run --rm sportbot python scripts/catalog.py stats
 ```
 
-The base image is Python 3.12; `groq==1.7.0` is installed for the AI-news experiments. All other collectors use Python's standard library. **No secret keys or local SQLite files are baked into the image.** Compose reads `.env` at runtime and supplies these variables to the container:
+The base image is Python 3.12; `groq==1.7.0` is installed for AI-news experiments and `tzdata` provides local timezones. All other collectors use Python's standard library. **No secret keys or local SQLite files are baked into the image.** Compose reads `.env` at runtime and supplies these variables to the container:
 
 | Env variable | Provider |
 |---|---|
@@ -26,6 +26,8 @@ The base image is Python 3.12; `groq==1.7.0` is installed for the AI-news experi
 | `GROQ_API_KEY` | GroqCloud (not Grok) |
 | `THE_ODDS_API_KEY` | The Odds API |
 | `ODDS_API_IO_KEY` | Odds-API.io |
+| `TELEGRAM_BOT_TOKEN` | Telegram @BotFather token |
+| `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated user IDs authorized for the paid API buttons |
 
 Only the key(s) for the command being run need real values. See [complete CLI reference](cli-reference.md) and [bookmaker-odds options](odds.md).
 
@@ -50,9 +52,16 @@ docker compose run --rm sportbot python scripts/collect_odds.py list --sport foo
 
 # Tests in the same environment as the collectors.
 docker compose run --rm sportbot python -m unittest discover -s tests -q
+
+# Telegram demo (requires token/allowlist; see docs/telegram.md).
+docker compose run --rm sportbot python scripts/telegram_bot.py --check
+docker compose up -d bot
+docker compose logs -f bot
+# To stop without touching database or downloaded files:
+docker compose stop bot
 ```
 
-For other sports, provider IDs, bookmarks and Groq models, replace only the portion after `sportbot python` using the commands in the other documentation. No automatic collection is scheduled by this setup; this deliberately prevents unexpected API quota use.
+For other sports, provider IDs, bookmarks and Groq models, replace only the portion after `sportbot python` using the commands in the other documentation. The `bot` service uses on-demand requests only, when an authorized user taps news/odds. No automatic collection is scheduled by this setup.
 
 ## Where are the data?
 
@@ -73,6 +82,6 @@ If you also run scripts directly with Windows Python, never have both a Windows 
 - **`no such table` or empty catalog**: an empty database is expected on the first run; run the required schedule/news sync once. A database on the host and one in a container should not be different if the bind mount is active.
 - **`API 403/429` or plan error**: this is a provider subscription/rate-limit issue, not a Docker problem. Consult the provider's quota response before retrying.
 - **Changed code doesn't appear**: run `docker compose build` after pulling changes from Git.
-- **Want continuous polling later?** Add a scheduler and the Telegram bot in a separate phase, with an explicit request budget and no overlapping SQLite writes. This Compose setup intentionally has neither.
+- **Want automatic daily collection later?** Add a scheduler in a separate phase with an explicit request budget. The current `bot` service handles user requests only, while scheduled sports/news sync remains manual.
 
 The container runs under a dedicated unprivileged `sportbot` user (UID 10001); the image contains no code or credential mount from your home directory.

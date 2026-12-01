@@ -1,2 +1,4 @@
 # Only third-party dependency: Groq experiments. All other collectors use stdlib.
 groq==1.7.0
+# Timezone database for ZoneInfo in Python slim images and Windows.
+tzdata==2026.6

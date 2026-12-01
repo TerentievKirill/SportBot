@@ -3,6 +3,7 @@
 Documentation for the research prototype, updated 2026-12-01. These commands are intended for **Windows PowerShell**, from the `SportBot` repository directory. This is not the user-facing Telegram interface.
 
 Prefer a consistent environment instead of installing Python locally? See [Docker Compose quickstart](docker.md).
+For the four-sport Telegram interface and on-demand Groq/odds behavior see [Telegram demo](telegram.md).
 
 ## Start here
 
