@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from catalog_db import import_fixture, init_catalog, merge_teams
 from reconcile_teams import candidates, load_teams, reconcile
+from team_identity_rules import gender_evidence
 
 
 class ReconciliationTests(unittest.TestCase):
@@ -121,6 +122,89 @@ class ReconciliationTests(unittest.TestCase):
         report = reconcile(self.db)
         self.assertEqual(0, report["summary"]["proposed_link_pairs"])
         self.assertEqual(0, report["summary"]["remaining_by_category"].get("needs_review", 0))
+
+    def test_same_feyenoord_opponents_with_spelling_variants_are_not_conflicts(self):
+        for provider, first_opponent, second_opponent, league in (
+            ("sportapi", "Willem II", "Viking", "Dutch Eredivisie"),
+            ("sportsapi_app", "Willem II Tilburg", "Viking FK", "VriendenLoterij Eredivisie"),
+        ):
+            import_fixture(self.db, provider=provider, sport="football",
+                fixture_id=provider + "-1", kickoff="2026-12-05T15:30:00Z",
+                status="Scheduled", league_id="dutch", league_name=league,
+                home_id="fey", home_name="Feyenoord", away_id="wil", away_name=first_opponent)
+            import_fixture(self.db, provider=provider, sport="football",
+                fixture_id=provider + "-2", kickoff="2026-12-08T17:45:00Z",
+                status="Scheduled", league_id="ucl", league_name="UEFA Champions League",
+                home_id="fey", home_name="Feyenoord", away_id="vik", away_name=second_opponent)
+        report = reconcile(self.db)
+        self.assertEqual(0, report["summary"]["remaining_by_category"].get("schedule_conflict", 0))
+        pair = next(x for x in report["review_examples"] if x["names"] == ["Feyenoord", "Feyenoord"])
+        self.assertEqual("needs_review", pair["category"])
+        self.assertEqual(2, pair["evidence"]["total_matches"])
+
+    def test_slavia_praha_versus_slavia_prague_counts_as_same_opponent(self):
+        for provider, opponent in (("sportapi", "Slavia Prague"),
+                                    ("sportsapi_app", "SK Slavia Praha")):
+            import_fixture(self.db, provider=provider, sport="football",
+                fixture_id=provider, kickoff="2026-12-13T17:00:00Z",
+                status="Scheduled", league_id="cz", league_name="Czech First League",
+                home_id="slovan", home_name="Slovan Liberec",
+                away_id="slavia", away_name=opponent)
+        report = reconcile(self.db)
+        pair = next(x for x in report["review_examples"] if "Slovan Liberec" in x["names"])
+        self.assertEqual("needs_review", pair["category"])
+        self.assertEqual(1, pair["evidence"]["total_matches"])
+
+    def test_three_same_fixtures_with_opponent_aliases_propose_team_link(self):
+        schedule = (
+            ("02", "Baník Ostrava", "Baník Ostrava"),
+            ("05", "Zbrojovka Brno", "FC Zbrojovka Brno"),
+            ("13", "Slavia Prague", "SK Slavia Praha"),
+        )
+        for day, first_opponent, second_opponent in schedule:
+            for provider, opponent in (("sportapi", first_opponent),
+                                       ("sportsapi_app", second_opponent)):
+                import_fixture(self.db, provider=provider, sport="football",
+                    fixture_id=f"{provider}-{day}", kickoff=f"2026-12-{day}T17:00:00Z",
+                    status="Scheduled", league_id="cz", league_name="Czech First League",
+                    home_id="slovan", home_name="Slovan Liberec" if provider == "sportapi"
+                    else "FC Slovan Liberec", away_id="opp-" + day, away_name=opponent)
+        before = self.db.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
+        report = reconcile(self.db)
+        self.assertTrue(any("Slovan Liberec" in g["names"] for g in report["proposed_groups"]))
+        self.assertEqual(0, report["summary"]["remaining_by_category"].get("schedule_conflict", 0))
+        self.assertEqual(before, self.db.execute("SELECT COUNT(*) FROM teams").fetchone()[0])
+
+    def test_men_and_women_same_name_but_different_competition_are_not_candidates(self):
+        import_fixture(self.db, provider="sportapi", sport="football",
+            fixture_id="men", kickoff="2026-12-13T17:30:00Z", status="Scheduled",
+            league_id="pl", league_name="Premier League",
+            home_id="chelsea", home_name="Chelsea", away_id="mc", away_name="Manchester City")
+        import_fixture(self.db, provider="sportsapi_app", sport="football",
+            fixture_id="women", kickoff="2026-12-13T12:45:00Z", status="Scheduled",
+            league_id="wsl", league_name="Women's Super League",
+            home_id="chelsea", home_name="Chelsea FC",
+            away_id="lcl", away_name="London City Lionesses")
+        hints = gender_evidence(self.db)
+        self.assertEqual("women", hints[self.team("sportsapi_app", "Chelsea FC")]["gender"])
+        report = reconcile(self.db)
+        self.assertEqual(0, report["summary"]["candidate_pairs"])
+
+    def test_mixed_women_and_unlabeled_competition_is_not_automatically_labeled(self):
+        for provider, league in (("sportapi", "Women's Super League"),
+                                 ("sportsapi_app", "Premier League")):
+            import_fixture(self.db, provider=provider, sport="football",
+                fixture_id=provider, kickoff="2026-12-13T12:00:00Z", status="Scheduled",
+                league_id=league, league_name=league,
+                home_id="chelsea", home_name="Chelsea",
+                away_id="brighton", away_name="Brighton")
+        # Fixtures from both feeds belong to different canonical team rows;
+        # force a single provider identity to observe both competition labels.
+        first, second = self.team("sportapi", "Chelsea"), self.team("sportsapi_app", "Chelsea")
+        merge_teams(self.db, first, second)
+        hints = gender_evidence(self.db)
+        self.assertEqual("ambiguous", hints[first]["gender"])
+        self.assertEqual("mixed_labeled_and_unlabeled_competitions", hints[first]["reason"])
 
     def test_cli_report_is_compact_and_preserves_database(self):
         self.match("api_a", 1, "Manchester United", "Chelsea", "02")

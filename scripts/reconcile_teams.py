@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from audit_teams import compatible, identity_parts, load_teams, parse_utc, words, OVERLAP_HOURS
+from audit_teams import compatible, load_teams, parse_utc, words, OVERLAP_HOURS
+from team_identity_rules import (competition_gender, competition_key, gender_evidence,
+                                 plausible_opponent_alias, possible_opponent_alias)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,7 +77,8 @@ def candidates(teams: dict[int, dict]) -> list[tuple[int, int]]:
     """Conservative spelling/alias blocks; no fuzzy global cartesian product."""
     buckets = defaultdict(list)
     for team in teams.values():
-        if placeholder(team["name"]) or not team["alias_key"]:
+        if (placeholder(team["name"]) or not team["alias_key"] or
+                team["gender"] in {"conflict", "ambiguous"}):
             continue
         buckets[(team["sport"], team["division"], team["alias_key"])].append(team)
     pairs = []
@@ -141,11 +144,17 @@ def compare(first: int, second: int, teams: dict[int, dict],
             anchor = grouped.root(opponent1) == grouped.root(opponent2)
             names_match = (teams[opponent1]["alias_key"] == teams[opponent2]["alias_key"]
                            and compatible(teams[opponent1], teams[opponent2])[0])
-            same_opponent = anchor or names_match
+            alias_match = plausible_opponent_alias(teams[opponent1], teams[opponent2])
+            same_opponent = anchor or names_match or alias_match
             same_role = role1 == role2
             same_competition = bool(g1.competition and g2.competition and
-                                    (g1.competition == g2.competition or
+                                    (competition_key(g1.competition) == competition_key(g2.competition) or
                                      g1.competition_id == g2.competition_id))
+            gender1, gender2 = (competition_gender(name) for name in
+                                (g1.competition, g2.competition))
+            incompatible_competitions = bool(gender1 and gender2 and gender1 != gender2)
+            if incompatible_competitions:
+                continue
             # Source sets must not overlap: an API reporting the same game twice
             # is not independent corroboration, even if one row has other IDs.
             independent_sources = bool(g1.sources and g2.sources and g1.sources.isdisjoint(g2.sources))
@@ -163,7 +172,12 @@ def compare(first: int, second: int, teams: dict[int, dict],
                 signatures.add(signature)
                 matched.append({**example, "anchored_opponent": anchor,
                                 "independent_sources": independent_sources})
-            elif not same_opponent or not same_role:
+            elif same_competition and not same_opponent:
+                # A different string is not necessarily a different opponent.
+                # If another club has a plausible name variant, it cannot be
+                # used as hard negative evidence until the identity is resolved.
+                if possible_opponent_alias(teams[opponent1], teams[opponent2]):
+                    continue
                 signature = (g1.id, g2.id)
                 if signature not in seen_conflicts:
                     seen_conflicts.add(signature)
@@ -203,6 +217,9 @@ def group_is_compatible(left_root: int, right_root: int, teams: dict[int, dict],
 def reconcile(db: sqlite3.Connection, *, sport: str = "", max_passes: int = 5,
               detail_limit: int = 100) -> dict:
     teams = load_teams(db, sport)
+    gender_hints = gender_evidence(db)
+    for id_, team in teams.items():
+        team["gender"] = gender_hints[id_]["gender"]
     games = fixtures(db, teams)
     pairs = candidates(teams)
     roster_teams = {row[0] for row in db.execute("SELECT DISTINCT team_id FROM team_rosters")
@@ -273,11 +290,17 @@ def reconcile(db: sqlite3.Connection, *, sport: str = "", max_passes: int = 5,
             "sport": sport or "all",
             "summary": {"teams": len(teams), "candidate_pairs": len(pairs),
                         "teams_with_rosters": len(roster_teams),
+                        "gender_labels": dict(Counter(team["gender"] for team in teams.values())),
                         "proposed_link_pairs": len(accepted),
                         "proposed_identity_groups": len(linked),
                         "remaining_pairs": len(other),
                         "remaining_by_category": dict(counts)},
             "passes": passes, "proposed_groups": linked,
+            "gender_review_examples": [
+                {"team_id": id_, **gender_hints[id_]}
+                for id_, team in teams.items()
+                if team["gender"] in {"conflict", "ambiguous"}
+            ][:min(30, detail_limit)],
             "proposed_links": accepted,
             "review_examples": other[:max(0, detail_limit)],
             "review_total": len(other),
@@ -287,7 +310,8 @@ def reconcile(db: sqlite3.Connection, *, sport: str = "", max_passes: int = 5,
                 "Similar labels, competitions, roster absence or bad kickoffs can hide or invent equivalences.",
                 "Conflicts may indicate a bad fixture, a wrong identity, or source timing differences.",
                 "Review proposed groups against official competitions and original provider fixtures before any merge.",
-                "Player rosters are counted for coverage but not yet used as identity proof."
+                "Player rosters are counted for coverage but not yet used as identity proof.",
+                "Gender inferred from competition labels is virtual, not persisted by this command."
             ]}
 
 

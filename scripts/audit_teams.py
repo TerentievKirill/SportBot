@@ -65,7 +65,9 @@ def identity_parts(name: str, gender: str | None) -> tuple[str, str, str]:
             break
     if division == "main" and any(t in {"reserves", "reserve", "youth", "academy"} for t in tokens):
         division = "reserve"
-    if division == "main" and len(tokens) > 1 and tokens[-1] in {"ii", "b", "2"}:
+    # Willem II is the proper name of the senior Dutch club, not a B team.
+    if (division == "main" and len(tokens) > 1 and tokens[-1] in {"ii", "b", "2"}
+            and tokens != ["willem", "ii"]):
         division = "reserve"
     excluded = {"women", "woman", "ladies", "frauen", "femenino", "femenina",
                 "reserves", "reserve", "youth", "academy", "under"}
@@ -87,6 +89,8 @@ def identity_parts(name: str, gender: str | None) -> tuple[str, str, str]:
 
 def compatible(a: dict, b: dict) -> tuple[bool, list[str]]:
     warnings = []
+    if {a["gender"], b["gender"]} & {"ambiguous", "conflict"}:
+        return False, ["ambiguous or contradictory gender evidence"]
     if a["division"] != b["division"]:
         return False, ["different team divisions"]
     if {a["gender"], b["gender"]} == {"men", "women"}:

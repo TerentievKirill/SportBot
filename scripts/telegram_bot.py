@@ -353,7 +353,9 @@ class Bot:
                 return
             set_team(db, user_id, team_id)
             matches = upcoming_matches(db, team_id)
-        title = f"<b>{safe_html(team['name'])}</b> — {SPORT_NAMES[team['sport']]}"
+        gender_label = " · ♀ женская команда" if team["gender"] == "women" else ""
+        title = (f"<b>{safe_html(team['name'])}</b> — {SPORT_NAMES[team['sport']]}"
+                 f"{gender_label}")
         text = title + "\n\n<b>Ближайшие матчи (45 дней)</b>"
         # Keep news immediately visible, even when the team has many fixtures.
         rows = [[button("📰 Получить новости (Groq)", f"n:{team_id}")]]
@@ -515,7 +517,7 @@ class Bot:
                              f"в разделе {SPORT_NAMES[sport]}.\n"
                              "Проверь название по нашей БД; перевода и исправления ввода нет.",
                              keyboard([button("↩️ Виды спорта", "sports")]))
-        rows = [[button(f"{team['name']} · #{team['id']} "
+        rows = [[button(f"{team['name']}{' ♀ жен.' if team['gender'] == 'women' else ''} · #{team['id']} "
                         f"({team['providers'] or 'без ID источника'})",
                         f"t:{team['id']}")] for team in matches]
         rows.append([button("↩️ Виды спорта", "sports")])

@@ -129,6 +129,19 @@ class BotTests(unittest.TestCase):
         with closing(connect(self.path)) as db:
             self.assertEqual(session(db, 42)["team_id"], self.team_id)
 
+    def test_explicit_womens_gender_is_visible_in_search_and_team_card(self):
+        with closing(connect(self.path)) as db:
+            row = db.execute("SELECT id FROM teams WHERE name='Chelsea Women'").fetchone()
+            woman_id = row[0]
+            db.execute("UPDATE teams SET gender='women' WHERE id=?", (woman_id,))
+            db.commit()
+        self.bot.handle_update(cb(42, "s:football"))
+        self.bot.handle_update(msg(42, "Chelsea"))
+        options = self.api.last_message()["reply_markup"]["inline_keyboard"]
+        self.assertTrue(any("♀ жен." in item["text"] for row in options for item in row))
+        self.bot.handle_update(cb(42, f"t:{woman_id}"))
+        self.assertIn("♀ женская команда", self.api.last_message()["text"])
+
     def test_news_button_triggers_new_groq_screen(self):
         self.bot.handle_update(cb(42, f"t:{self.team_id}"))
         self.bot.handle_update(cb(42, f"n:{self.team_id}"))
