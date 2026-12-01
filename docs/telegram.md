@@ -9,7 +9,7 @@ Prototype interface (as of 2026-12-01) built on the existing canonical SQLite ca
 3. Tap a team from the returned candidates → its next games within 45 days. These are **stored schedule records**, not a new schedule API call; absence means our sources may be incomplete.
 4. Tap a match → readable card (teams, competition, time, source, status) and **Load odds** button.
 5. Tap **Get news (Groq)** on the team → one **new Groq API request** to screen the archived article titles from the last 14 days; the selected articles and URLs are returned. Original news are never deleted. Each tap re-runs screening (`--force`) and stores decisions in `news_ai_screenings`.
-6. Tap **Load odds** on the match → a **fresh odds API request**, if we have an official API-Sports match ID, or a supported The Odds API league mapping. All returned markets are archived in SQLite. The UI shows bookmaker/market/outcome prices, with pagination reading locally from SQLite; a new refresh requires an explicit button click.
+6. Tap **Load odds** on the match → a **fresh odds API request**, if we have an official API-Sports match ID, or a supported The Odds API league mapping. All returned markets are archived in SQLite. The UI shows **every stored outcome** in long, consecutive messages (split only to fit Telegram's message-length limit). No pagination buttons; a new refresh requires an explicit button click.
 
 No action silently translates names, invents injuries, equates provider IDs, or guarantees complete markets. News classification is **based on article headlines**, not validated medical information. Odds are bookmaker prices, not calculated win probabilities or betting volumes.
 
@@ -64,7 +64,7 @@ The second command is optional if `fill_database.py` has just populated your RSS
 | Sport selection, team search, upcoming matches, match detail | **None** | Last selected sport and team per user (`bot_sessions`) | Only what we have already imported. |
 | **Get news (Groq)** | New request to one selected Groq model; article titles sent, not bodies | `news_ai_screenings`, model report in `outputs/news_ai` | Needs a populated news archive, `GROQ_API_KEY` and available model quota. |
 | **Load odds** | If verified provider ID exists: one `/odds` request to API-Sports. Otherwise, for mapped league only: one The Odds API featured-markets request | Raw `odds_snapshots`, normalized `odds_quotes`, and verified event-to-match link | API-Sports free plans may reject odds. The Odds API costs credits and the fallback covers only known league names. |
-| Odds page ◀️/▶️ | **None** | Nothing new | Shows a subset of the last stored snapshot; click Refresh for new prices. |
+| Previously sent odds-page buttons ◀️/▶️ | **None** | Nothing new | Old buttons remain valid and now show the entire stored snapshot without a new provider request. |
 
 Currently the fallback map includes `Premier League` (football), `NHL` (hockey), `NBA` (basketball). For other competitions, the odds button is honest when a provider match ID is not available; extending reliable ID matching is a later task. This prevents incorrect odds from being attached to similarly named teams.
 

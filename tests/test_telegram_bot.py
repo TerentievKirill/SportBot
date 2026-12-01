@@ -18,7 +18,7 @@ from bot_data import (connect, find_teams, get_match, latest_odds, screened_news
 from catalog_db import import_fixture
 from odds_store import save_event
 from telegram_bot import (Bot, allowed_users, format_kickoff, refresh_match_odds,
-                          run_news_screen, _verified_odds_matches)
+                          render_odds_messages, run_news_screen, _verified_odds_matches)
 
 
 class FakeTelegram:
@@ -160,6 +160,54 @@ class BotTests(unittest.TestCase):
         self.bot.handle_update(cb(42, f"n:{self.team_id}"))
         self.assertEqual(len(self.news_calls), 1,
                          "news button on odds screen must request Groq only when clicked")
+
+    def test_long_odds_are_sent_as_complete_inline_messages_without_pagination(self):
+        books = []
+        for number in range(40):
+            bets = []
+            for market in range(3):
+                bets.append({"name": f"Market-{number}-{market}", "values": [
+                    {"value": f"Outcome-{number}-{market}-{n}", "odd": "1.95"}
+                    for n in range(6)]})
+            books.append({"name": f"Book-{number}", "bets": bets})
+        with closing(connect(self.path)) as db:
+            save_event(db, "api-sports", "football", {
+                "fixture": {"id": 12345, "date": (self.now + timedelta(days=3)).isoformat()},
+                "bookmakers": books})
+            db.commit()
+            self.assertEqual(latest_odds(db, self.match_id)["quote_count"], 720)
+        self.bot.handle_update(cb(42, f"t:{self.team_id}"))
+        before = len(self.api.calls)
+        # Existing pagination buttons remain valid but now render all stored quotes.
+        with patch("telegram_bot.time.sleep") as sleep:
+            self.bot.handle_update(cb(42, f"p:{self.match_id}:0"))
+        messages = [payload for method, payload in self.api.calls[before:]
+                    if method == "sendMessage"]
+        self.assertGreater(len(messages), 1)
+        self.assertEqual(sleep.call_count, len(messages) - 1)
+        self.assertTrue(all(len(message["text"]) < 4096 for message in messages))
+        self.assertTrue(all("reply_markup" not in item for item in messages[:-1]))
+        buttons = [button["callback_data"]
+                   for row in messages[-1]["reply_markup"]["inline_keyboard"]
+                   for button in row]
+        self.assertTrue(all(not b.startswith("p:") for b in buttons))
+        self.assertIn(f"n:{self.team_id}", buttons)
+        full_text = "\n".join(message["text"] for message in messages)
+        self.assertIn("Outcome-0-0-0", full_text)
+        self.assertIn("Outcome-39-2-5", full_text)
+        self.assertEqual(self.odds_calls, [], "old pagination callback must stay offline")
+
+    def test_render_does_not_truncate_outcomes_or_unescape_provider_names(self):
+        odds = {"provider": "source", "fetched_at": "now", "quote_count": 8,
+                "group_count": 1, "bookmaker_count": 1, "groups": [{
+                    "bookmaker": "B&C", "market": "market <x>", "outcomes": [
+                        {"name": f"Choice-{i}", "line": None, "price": 1.2}
+                        for i in range(8)]}]}
+        chunks = render_odds_messages({"home": "A", "away": "B"}, odds)
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("B&amp;C", chunks[0])
+        self.assertIn("market &lt;x&gt;", chunks[0])
+        self.assertIn("Choice-7", chunks[0])
 
     def test_unlisted_user_cannot_run_paid_api(self):
         self.bot.handle_update(msg(99, "/start"))

@@ -65,6 +65,54 @@ def format_kickoff(value: str | None, tz_name: str) -> str:
         return f"{dt:%d.%m %H:%M} UTC"
 
 
+def render_odds_messages(match: dict, odds: dict, note: str = "") -> list[str]:
+    """Render *every* stored quote as consecutive Telegram-sized messages.
+
+    Split only between complete HTML-safe lines. A single market can span
+    several lines when it has unusually many outcomes.
+    """
+    title = (f"💰 <b>{safe_html(match['home'])} — "
+             f"{safe_html(match['away'])}</b>")
+    first_header = (title + "\n" + (safe_html(note) + "\n" if note else "")
+                    + f"Источник: {safe_html(odds['provider'])}; "
+                      f"получено: {safe_html(odds['fetched_at'])} UTC\n"
+                    + f"Котировок: {odds['quote_count']}; "
+                      f"рынков/букмекеров: {odds['group_count']} / "
+                      f"{odds['bookmaker_count']}\n"
+                    + "<i>Цены букмекеров, не вероятности нашей модели.</i>")
+    continuation_header = title + " (продолжение)"
+    group_lines = []
+    for group in odds["groups"]:
+        prefix = (f"<b>{safe_html(group['bookmaker'])} — "
+                  f"{safe_html(group['market'])}</b>: ")
+        line = prefix
+        for outcome in group["outcomes"]:
+            selection = str(outcome["name"])
+            if outcome["line"] is not None:
+                selection += " " + str(outcome["line"])
+            piece = f"{safe_html(selection)} <b>{outcome['price']:g}</b>"
+            joined = line + ("; " if line != prefix else "") + piece
+            if len(joined) > 2200 and line != prefix:
+                group_lines.append(line)
+                line = prefix + piece
+            else:
+                line = joined
+        group_lines.append(line)
+
+    chunks = []
+    current = first_header
+    for line in group_lines:
+        if len(current) + len(line) + 1 > 3600 and current != first_header:
+            chunks.append(current)
+            current = continuation_header
+        current += "\n" + line
+    chunks.append(current)
+    if len(chunks) > 1:
+        chunks = [f"<i>Часть {i}/{len(chunks)}</i>\n" + chunk
+                  for i, chunk in enumerate(chunks, 1)]
+    return chunks
+
+
 class TelegramAPI:
     """Small JSON-only wrapper; never logs the Telegram token or URL."""
 
@@ -285,7 +333,7 @@ class Bot:
             [button("🔄 Ещё раз запросить Groq", f"n:{team_id}")],
             [button("↩️ К команде", f"t:{team_id}")]))
 
-    def show_odds(self, chat_id: int, match_id: int, selected_team_id: int, page: int = 0,
+    def show_odds(self, chat_id: int, match_id: int, selected_team_id: int,
                   *, refresh: bool = False) -> None:
         note = ""
         if refresh:
@@ -305,37 +353,15 @@ class Bot:
                 [button("📰 Новости команды (Groq)", f"n:{selected_team_id}")],
                 [button("↩️ К матчу", f"m:{match_id}")]))
             return
-        text += (f"\nИсточник: {safe_html(odds['provider'])}; получено: "
-                 f"{safe_html(odds['fetched_at'])} UTC\n"
-                 f"Котировок: {odds['quote_count']}; "
-                 f"рынков/букмекеров: {odds['group_count']} / {odds['bookmaker_count']}\n"
-                 "<i>Это цены букмекеров, не вероятности нашей модели.</i>\n")
-        page_size = 5
-        total_pages = (len(odds["groups"]) + page_size - 1) // page_size
-        page = min(max(0, page), max(0, total_pages - 1))
-        for group in odds["groups"][page * page_size:(page + 1) * page_size]:
-            outcomes = []
-            for value in group["outcomes"][:5]:
-                selection = str(value["name"])
-                if value["line"] is not None:
-                    selection += " " + str(value["line"])
-                outcomes.append(f"{safe_html(selection[:45])}: <b>{value['price']:g}</b>")
-            text += ("\n<b>" + safe_html(group["bookmaker"][:35]) + " — "
-                     + safe_html(group["market"][:65]) + "</b>\n"
-                     + "; ".join(outcomes) + "\n")
-        rows = []
-        if total_pages > 1:
-            controls = []
-            if page > 0:
-                controls.append(button("◀️", f"p:{match_id}:{page - 1}"))
-            controls.append(button(f"{page + 1}/{total_pages}", f"p:{match_id}:{page}"))
-            if page + 1 < total_pages:
-                controls.append(button("▶️", f"p:{match_id}:{page + 1}"))
-            rows.append(controls)
-        rows.append([button("🔄 Загрузить свежие", f"o:{match_id}")])
-        rows.append([button("📰 Новости команды (Groq)", f"n:{selected_team_id}")])
-        rows.append([button("↩️ К матчу", f"m:{match_id}")])
-        self.send(chat_id, text, {"inline_keyboard": rows})
+        rows = keyboard(
+            [button("🔄 Загрузить свежие", f"o:{match_id}")],
+            [button("📰 Новости команды (Groq)", f"n:{selected_team_id}")],
+            [button("↩️ К матчу", f"m:{match_id}")])
+        chunks = render_odds_messages(match, odds, note)
+        for index, chunk in enumerate(chunks):
+            if index:
+                time.sleep(1.1)  # Avoid Telegram per-chat flood limits.
+            self.send(chat_id, chunk, rows if index == len(chunks) - 1 else None)
 
     def handle_update(self, update: dict) -> None:
         callback = update.get("callback_query")
@@ -391,8 +417,8 @@ class Bot:
                     return self.show_match(chat_id, entity_id, selected)
                 if action == "o":
                     return self.show_odds(chat_id, entity_id, selected, refresh=True)
-                return self.show_odds(chat_id, entity_id, selected,
-                                      page=int(parts[1]) if len(parts) > 1 else 0)
+                # Legacy pagination buttons display all stored odds without a new API call.
+                return self.show_odds(chat_id, entity_id, selected)
             return self.send(chat_id, "Выбери команду заново: /start")
 
         content = (message.get("text") or "").strip()
