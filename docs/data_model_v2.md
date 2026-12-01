@@ -9,11 +9,16 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 - `team_external_ids`, `player_external_ids`, `competition_external_ids`, `match_external_ids`
 - `provider_payloads`: original API responses keyed by provider, endpoint and request parameters
 - `match_snapshots`: provider evidence for a canonical fixture (details, statistics)
+- `odds_events`: external bookmaker-API event IDs; `match_id` is optional until verified
+- `odds_snapshots`: append-only raw odds JSON per provider/event/time
+- `odds_quotes`: searchable bookmaker/market/outcome/price rows tied to one snapshot
 - `news_sources`, `news_articles`, `news_article_sources`, `news_article_teams`
 
 One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A new SportsAPI.app importer may automatically verify an exact cross-provider fixture when sport, both participants in order and kickoff (within 15 minutes) agree uniquely; then it links both providers' match/team/player IDs and the identically named competition. All other identities remain isolated for manual inspection.
 
 News links are technical **mentions** and do not establish that a claim about injury or availability is true.
+
+Odd quotes are observed bookmaker *prices*, not win probabilities calculated by SportBot, and do not represent stake volume. Missing markets do not imply a bookmaker offers no bets at all.
 
 ## Clean start (Windows PowerShell)
 
