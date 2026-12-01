@@ -12,7 +12,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY scripts/ ./scripts/
 COPY config/ ./config/
-COPY tests/ ./tests/
 
 # All persistent data is mounted from the host at runtime.
 RUN mkdir -p /app/data /app/outputs \

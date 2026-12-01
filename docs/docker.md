@@ -1,6 +1,10 @@
 # SportBot in Docker (Windows PowerShell)
 
-SportBot has two Compose services: **`sportbot`** is a one-shot CLI collector, and **`bot`** is the Telegram demonstration interface (continuous long polling). No ports are exposed. Full bot setup: [Telegram demo](telegram.md).
+SportBot has four Compose services: **`sportbot`** is a one-shot CLI collector,
+**`bot`** is the Telegram demonstration interface, **`news-updater`** refreshes
+publisher news every 30 minutes, and **`schedule-updater`** refreshes match
+calendars twice a day. No ports are exposed. Full bot setup:
+[Telegram demo](telegram.md).
 
 ## First run
 
@@ -69,18 +73,61 @@ docker compose run --rm sportbot python scripts/collect_odds.py --provider api-s
 # Inspect stored odds; collection is not required a second time.
 docker compose run --rm sportbot python scripts/collect_odds.py list --sport football
 
-# Tests in the same environment as the collectors.
-docker compose run --rm sportbot python -m unittest discover -s tests -q
-
 # Telegram demo (requires token/allowlist; see docs/telegram.md).
 docker compose run --rm sportbot python scripts/telegram_bot.py --check
-docker compose up -d bot
+docker compose up -d bot news-updater schedule-updater
 docker compose logs -f bot
+# Follow the independent updater logs if needed.
+docker compose logs -f news-updater schedule-updater
 # To stop without touching database or downloaded files:
-docker compose stop bot
+docker compose stop bot news-updater schedule-updater
 ```
 
-For other sports, provider IDs, bookmarks and Groq models, replace only the portion after `sportbot python` using the commands in the other documentation. The `bot` service uses on-demand requests only, when an authorized user taps news/odds. No automatic collection is scheduled by this setup.
+For other sports, provider IDs, bookmarks and Groq models, replace only the
+portion after `sportbot python` using the other documentation. The `bot`
+service still uses on-demand Groq and odds requests only.
+
+## Automatic updates
+
+After an initial `fill_database.py --days 14` run, start the two updater
+containers. `docker compose up -d bot` will also start both updater dependencies.
+There is no database reset and no periodic full 14-day reload:
+
+```bash
+docker compose run --rm sportbot python scripts/auto_update.py news --plan
+docker compose run --rm sportbot python scripts/auto_update.py schedules --plan
+docker compose run --rm sportbot python scripts/refresh_schedules.py --dry-run
+docker compose up -d news-updater schedule-updater
+docker compose ps
+```
+
+- **News**: one run at startup, then at the next `:00`/`:30` UTC boundaries.
+  All configured RSS sources are checked if at least 27 minutes passed since
+  their last successful check. Publishers recently returning errors are cooled
+  down for six hours. At most 20 pending article pages are downloaded per run;
+  original articles stay in SQLite. **Groq is not invoked automatically**:
+  the bot's news button still performs its own selected-title analysis.
+- **Calendars**: 07:00 and 19:00 `Asia/Almaty` by default. Every run refreshes
+  today/tomorrow (up to 2 SportsAPI.app pages per sport/day), looks at one
+  rotating middle day and the last day of the 14-day horizon. SportAPI.ai
+  refreshes today/tomorrow and API-Sports refreshes today when keys exist.
+  This refreshes kickoff/status/participants, **not bookmaker odds or all
+  detailed match statistics**; those remain on demand.
+- **API allowances**: the schedule worker caps SportsAPI.app at 30 calls per
+  run (up to 60/day), SportAPI.ai at 6/run and API-Sports at 4/run. A reported
+  SportsAPI.app allowance of 10 or fewer remaining halts further requests;
+  providers without keys are skipped. The initial 14-day load and manual API
+  calls share the provider's quota, so review remaining balance before large
+  one-time imports.
+- **Times**: adjust `SPORTBOT_TIMEZONE` and `SPORTBOT_SCHEDULE_TIMES` in the
+  root `.env`, e.g. `SPORTBOT_SCHEDULE_TIMES=08:00,20:00`, then run
+  `docker compose up -d --force-recreate schedule-updater`. Both schedules
+  survive application updates; the SQLite DB remains under `./data`.
+
+The two updaters run in separate containers, so a slow article download
+does not hold up sports refreshes. Each updater runs only one of its own jobs
+at a time. If a provider is unavailable or quota-limited, already stored
+information is left in place and the next scheduled run tries again.
 
 ## Where are the data?
 
@@ -101,6 +148,8 @@ If you also run scripts directly with Windows Python, never have both a Windows 
 - **`no such table` or empty catalog**: an empty database is expected on the first run; run the required schedule/news sync once. A database on the host and one in a container should not be different if the bind mount is active.
 - **`API 403/429` or plan error**: this is a provider subscription/rate-limit issue, not a Docker problem. Consult the provider's quota response before retrying.
 - **Changed code doesn't appear**: run `docker compose build` after pulling changes from Git.
-- **Want automatic daily collection later?** Add a scheduler in a separate phase with an explicit request budget. The current `bot` service handles user requests only, while scheduled sports/news sync remains manual.
+- **No automatic updates**: check `docker compose ps` and
+  `docker compose logs --tail=100 news-updater schedule-updater`, and verify
+  that `.env` contains the API keys and the configured local schedule times.
 
 The container runs under a dedicated unprivileged `sportbot` user (UID 10001); the image contains no code or credential mount from your home directory.

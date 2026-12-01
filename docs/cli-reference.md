@@ -45,6 +45,9 @@ See [.env.example](../.env.example) for exact variable spellings. **Actual key v
 | Create a match card | `python scripts/match_card.py card --source canonical --sport football --id 183` | No; ID must exist in your DB |
 | Preview the 14-day database refill | `python scripts/fill_database.py --dry-run` | No |
 | Refill requested tournaments and RSS news | `python scripts/fill_database.py --max-requests 90 --reserve-requests 5` | **Yes**: SportAPI.ai, SportsAPI.app, API-Sports, publisher RSS/pages |
+| Preview twice-daily calendar update | `python scripts/refresh_schedules.py --dry-run` | No |
+| Run calendar update once | `python scripts/auto_update.py schedules --once` | **Yes**: requested sports providers |
+| Run half-hour news update once | `python scripts/auto_update.py news --once` | **Yes**: publisher feeds and article pages |
 | Discard experimental DB and create an empty one | `python scripts/reset_database.py --yes --discard` | No; **permanently deletes selected DB** |
 | Refresh one date from SportAPI.ai | `python scripts/sync_data.py --provider sportapi day --date 2026-12-05 --sports football hockey basketball` | Yes, unless cached |
 | Refresh one date from API-Sports | `python scripts/sync_data.py --provider api-sports day --date 2026-12-01 --sports football hockey basketball volleyball` | Yes, unless cached; free date limits |
@@ -107,7 +110,14 @@ python scripts/fill_database.py --from-date 2026-12-01 --days 14 --max-requests 
 
 `fill_database.py` runs SportAPI.ai (`--sportapi-requests`, default 45), SportsAPI.app bulk `backfill` (`--max-requests`, default 90), API-Sports current-day schedule (`--api-sports-requests`, default 4), publisher news sync, then catalog stats. Coverage/random samples are optional with `--report`. `--skip-sportapi` and `--skip-api-sports` omit their respective stages. Only competitions in `config/target_competitions.json` are inserted as canonical fixtures. `--max-requests` caps SportsAPI.app calls **only**, not the other providers or publisher pages. `--news-pages` is the maximum count of article pages attempted. `--dry-run` makes no requests or DB changes.
 
-`sync_all.py` is an **older experiment**: `--from-date` (today), `--days` (7; 1–14), `--news-days` (14; 1–90), `--news-pages` (80), `--se24-limit` (0 by default), `--se24-delay` (7.5 seconds), `--skip-se24`, `--dry-run`. It does **not** cover tennis automatically; prefer `fill_database.py` for the newer bulk path.
+For regular incremental updates use `refresh_schedules.py` (initial 14-day
+backfill remains `fill_database.py`). The old duplicate `sync_all.py` and the
+exhausted SportsEvents24 experiment were removed.
+
+To enable background updates under Docker Compose: `docker compose up -d
+news-updater schedule-updater`. News is refreshed every 30 minutes; schedules
+at 07:00 and 19:00 local time by default. See [Docker automation](docker.md)
+for budgets, cache TTL, configuration and log commands.
 
 ## 3. News archive: `news_collector.py`
 
@@ -152,7 +162,7 @@ python scripts/sample_schedule.py --from-date 2026-12-01 --days 14 --per-sport 2
 
 `match_card.py` supports `search --team NAME [--sport NAME] [--limit N]` and `card --source canonical|sportapi|sportsapi_app|api-sports|sportsevents24 --sport NAME --id ID [--output-dir PATH]`; global `--db PATH`. `card` is an **offline view**: missing injuries, detailed statistics or odds remain reported as unavailable until collected separately.
 
-## 5. Storage, tests, safe operation
+## 5. Storage and safe operation
 
 - Default SQLite: `data/sportbot.sqlite3`; raw API cache in `provider_payloads`; snapshots of match details in `match_snapshots`; news in `news_*`; bookmaker history in `odds_*` (see [odds documentation](odds.md)).
 - Provider IDs remain separate until a verifiable cross-provider match exists. A name alone is insufficient; search outputs may include unrelated/duplicate entities.
@@ -161,8 +171,4 @@ python scripts/sample_schedule.py --from-date 2026-12-01 --days 14 --per-sport 2
 - API-Sports free plans can reject dates/seasons despite returning a result for the same event ID. A missing odds/lineup/tennis response is a **coverage limitation**, not proof of absence.
 - For the full `collect_odds.py` interface, resume instructions and SQLite schema see [docs/odds.md](odds.md).
 
-```powershell
-python -m unittest discover -s tests -q
-```
-
-**Clean rebuilding after the experimental catalog:** stop the bot, run `python scripts/reset_database.py --yes --discard`, then `python scripts/fill_database.py --days 14`. This deliberately does **not** preserve the old database. Without `--discard`, reset saves a backup under `data/backups/`. Routine sync, odds collection, news collection and queries do **not** require repeated resets. The legacy `scripts/reconcile_ids.py` is for an obsolete schema and must not be run on the current catalog.
+**Clean rebuilding after the experimental catalog:** stop the bot, run `python scripts/reset_database.py --yes --discard`, then `python scripts/fill_database.py --days 14`. This deliberately does **not** preserve the old database. Without `--discard`, reset saves a backup under `data/backups/`. Routine sync, odds collection, news collection and queries do **not** require repeated resets. The legacy ID reconciler is no longer shipped.

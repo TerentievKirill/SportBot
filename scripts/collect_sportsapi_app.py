@@ -546,7 +546,9 @@ def run_backfill(db: sqlite3.Connection, api: Api | None,
                 "complete":entry["complete"],
                 "provider_partial":entry["source_partial"],
                 "next_page":entry["next_page"],"error":entry["error"]})
-    output=ROOT/"outputs"/"sportsapi_backfill_report.json"
+    output=Path(getattr(args,"report_path","outputs/sportsapi_backfill_report.json"))
+    if not output.is_absolute():
+        output=ROOT/output
     output.parent.mkdir(parents=True,exist_ok=True)
     output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     full=sum(entry["complete"] for entry in report["coverage"])
@@ -592,6 +594,8 @@ def main() -> int:
                           default=list(SPORT_PRIORITIES))
     backfill.add_argument("--max-pages-per-day",type=int,default=8)
     backfill.add_argument("--reserve-requests",type=int,default=5)
+    backfill.add_argument("--report-path",default="outputs/sportsapi_backfill_report.json",
+                          help="Where to write the coverage report")
     backfill.add_argument("--dry-run",action="store_true")
     args=parser.parse_args()
     if args.max_requests<0 or args.delay<6.1 or args.timeout<1:

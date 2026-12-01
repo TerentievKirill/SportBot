@@ -37,7 +37,6 @@ Close all running SportBot processes before reset.
 
 ```powershell
 git pull
-python -m unittest discover -s tests -p "test_data_model.py"
 python scripts/reset_database.py --yes --discard
 python scripts/fill_database.py --days 14 --news-days 14 --news-pages 300
 python scripts/catalog.py stats

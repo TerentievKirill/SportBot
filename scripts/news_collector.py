@@ -274,8 +274,12 @@ def run_sync(db: sqlite3.Connection, args: argparse.Namespace, team: str | None)
         last = source["last_checked_at"]
         if last and not args.force:
             try:
-                if now - datetime.fromisoformat(last) < timedelta(hours=args.min_hours):
-                    print("  CACHE " + source["name"] + " (checked recently)")
+                # Successful feeds can refresh every ~30 min; sources which
+                # repeatedly return 403/429 need a longer automatic cooldown.
+                cooldown = max(args.min_hours,6) if source["last_error"] else args.min_hours
+                if now - datetime.fromisoformat(last) < timedelta(hours=cooldown):
+                    reason = "provider error cooldown" if source["last_error"] else "checked recently"
+                    print("  CACHE " + source["name"] + " (" + reason + ")")
                     continue
             except ValueError:
                 pass

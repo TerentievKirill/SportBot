@@ -24,4 +24,40 @@ services:
     working_dir: /app
     init: true
     command: ["python", "scripts/telegram_bot.py"]
+    depends_on:
+      - news-updater
+      - schedule-updater
+    restart: unless-stopped
+
+  news-updater:
+    image: sportbot:local
+    build:
+      context: .
+    env_file:
+      - .env
+    environment:
+      SPORTBOT_TIMEZONE: ${SPORTBOT_TIMEZONE:-Asia/Almaty}
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+    working_dir: /app
+    init: true
+    command: ["python", "scripts/auto_update.py", "news"]
+    restart: unless-stopped
+
+  schedule-updater:
+    image: sportbot:local
+    build:
+      context: .
+    env_file:
+      - .env
+    environment:
+      SPORTBOT_TIMEZONE: ${SPORTBOT_TIMEZONE:-Asia/Almaty}
+      SPORTBOT_SCHEDULE_TIMES: ${SPORTBOT_SCHEDULE_TIMES:-07:00,19:00}
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+    working_dir: /app
+    init: true
+    command: ["python", "scripts/auto_update.py", "schedules"]
     restart: unless-stopped

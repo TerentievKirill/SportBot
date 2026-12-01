@@ -62,15 +62,16 @@ Implemented odds collection supports three providers and append-only SQLite hist
 
 ## Canonical database, IDs and schedules
 
-The live database schema is `docs/data_model_v2.md`. The older `scripts/reconcile_ids.py`
-describes an **obsolete schema** and should not be used on the current clean database.
+The live database schema is `docs/data_model_v2.md`. The legacy ID reconciler
+and original multi-source sweep were removed: they depended on obsolete tables
+or spent the exhausted SportsEvents24 free quota.
 
 - `scripts/sync_data.py --provider sportapi` imports football, hockey and basketball calendars with `SPORTAPI_KEY` from `.env`.
 - `scripts/sync_data.py --provider api-sports` imports eligible API-Sports fixtures with `API_SPORTS_KEY`.
-- `scripts/collect_sportsevents24.py` imports SportsEvents24 data with provider IDs isolated; **default `sync_all.py` now skips this source** because the real free record quota is exhausted.
+- SportsEvents24 is not part of the current importer (the tested free allowance was exhausted).
 - `scripts/collect_sportsapi_app.py` uses a **different provider**, SportsAPI.app, with `SPORTSAPI_APP_KEY` in the private `.env` file.
 - All provider IDs are in separate `*_external_ids` tables; canonical records use our own IDs (`teams`, `players`, `competitions`, `canonical_matches`). Raw API evidence is cached in `provider_payloads`.
-- SportsAPI.app only requests upcoming matches for **known teams/tennis players missing a fixture in the next 14 days**. It does not scan every team every day. The candidate list is limited to 10 entities per run and 20 HTTP calls by default; checks are cached for 12 hours.
+- SportsAPI.app offers two distinct modes: bulk `backfill` across target competitions, and optional `gaps` for **known teams/tennis players missing a fixture in the next 14 days**. The gap list is limited to 10 entities per run and 20 HTTP calls by default; checks are cached for 12 hours.
 - An exact search result is **not** enough to merge teams: a unique existing match with the same sport, same named participants in the same order, and kickoff within 15 minutes is required. When confirmed, IDs for match, teams/players and identically named competition are attached to the original canonical entities. Otherwise the new record stays separate, marked as a candidate for review.
 - Tennis players have canonical IDs in `players`, not `teams`. A small one-day seed can discover initial tennis entrants; it does **not** guarantee ATP/WTA singles-only filtering or complete competition coverage.
 
