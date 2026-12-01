@@ -27,8 +27,10 @@ from bot_data import (SPORTS, api_sports_match_id, connect, find_teams, get_matc
                       get_offset, get_team, latest_odds, parse_utc, screened_news,
                       session, set_offset, set_sport, set_team, upcoming_matches)
 from collect_odds import (ApiClient, collect_api_sports, collect_the_odds_api)
+from competition_scope import api_sports_leagues, country_key, league_key
 from odds_store import link_verified_event
 from probe_api_sports import load_local_env
+from sync_data import Api as ScheduleApi, parse_api_sports
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -282,11 +284,111 @@ def _verified_odds_matches(db: sqlite3.Connection, match: dict, provider: str) -
     return matches
 
 
-def refresh_match_odds(db_path: Path, match_id: int) -> str:
-    """Fetch fresh odds on click: API-Sports exact ID, else a small known-league fallback.
+def _api_sports_league_and_season(db: sqlite3.Connection, match: dict) -> tuple[str | None, str | None]:
+    """Find this competition's own API-Sports ID; never copy other providers' IDs."""
+    row = db.execute("""
+        SELECT c.id,c.name,c.country,s.label
+        FROM canonical_matches m
+        LEFT JOIN competitions c ON c.id=m.competition_id
+        LEFT JOIN seasons s ON s.id=m.season_id
+        WHERE m.id=?
+    """, (match["id"],)).fetchone()
+    if not row or row["id"] is None:
+        return None, None
+    mappings = db.execute("""
+        SELECT external_id FROM competition_external_ids
+        WHERE competition_id=? AND provider='api-sports' AND sport=?
+    """, (row["id"], match["sport"])).fetchall()
+    league_ids = [str(item[0]) for item in mappings]
+    if not league_ids:
+        expected = (country_key(row["country"]), league_key(match["sport"], row["name"]))
+        league_ids = [external_id for (sport, external_id), scope in api_sports_leagues().items()
+                      if sport == match["sport"] and scope == expected]
+    kickoff = parse_utc(match["kickoff_utc"])
+    label = str(row["label"] or "")
+    if label[:4].isdigit():
+        season = label[:4]
+    elif kickoff:
+        # Most competitions named in this catalog use the start year of the season.
+        season = str(kickoff.year if kickoff.month >= 7 else kickoff.year - 1)
+    else:
+        season = None
+    return (league_ids[0], season) if len(league_ids) == 1 else (None, season)
 
-    No external bookmaker ID is linked to a canonical match on name alone.
-    """
+
+def _store_verified_api_sports_fixture(db: sqlite3.Connection, match: dict,
+                                        event: dict) -> str | None:
+    """Persist fixture and both team IDs only after a unique match is verified."""
+    sport = match["sport"]
+    parsed = parse_api_sports(sport, event)
+    if parsed is None or parsed["fixture_id"] is None:
+        return None
+    external_id = str(parsed["fixture_id"])
+    collision = db.execute("""
+        SELECT match_id FROM match_external_ids
+        WHERE provider='api-sports' AND sport=? AND external_id=?
+    """, (sport, external_id)).fetchone()
+    if collision and collision[0] != match["id"]:
+        return None
+    members = db.execute("""
+        SELECT team_id FROM match_participants WHERE match_id=? ORDER BY position
+    """, (match["id"],)).fetchall()
+    if len(members) != 2 or any(row["team_id"] is None for row in members):
+        return None
+    for member, remote_id in zip(members, (parsed["home_id"], parsed["away_id"])):
+        if remote_id is None:
+            continue
+        other = db.execute("""
+            SELECT team_id FROM team_external_ids
+            WHERE provider='api-sports' AND sport=? AND external_id=?
+        """, (sport, str(remote_id))).fetchone()
+        if other and other[0] != member["team_id"]:
+            return None
+    with db:
+        db.execute("""INSERT OR IGNORE INTO match_external_ids
+            (match_id,provider,sport,external_id) VALUES(?,'api-sports',?,?)
+        """, (match["id"], sport, external_id))
+        for member, remote_id in zip(members, (parsed["home_id"], parsed["away_id"])):
+            if remote_id is not None:
+                db.execute("""INSERT OR IGNORE INTO team_external_ids
+                    (team_id,provider,sport,external_id) VALUES(?,'api-sports',?,?)
+                """, (member["team_id"], sport, str(remote_id)))
+    return external_id
+
+
+def _discover_api_sports_id(db: sqlite3.Connection, match: dict) -> tuple[str | None, str]:
+    """Search one cached API-Sports calendar day across all four supported sports."""
+    kickoff = parse_utc(match["kickoff_utc"])
+    if kickoff is None or match["sport"] not in SPORTS:
+        return None, "Нет даты или этот вид спорта не поддерживается API-Sports."
+    sport = match["sport"]
+    endpoint = "/fixtures" if sport == "football" else "/games"
+    api = ScheduleApi(db, "api-sports", budget=1, delay=0, timeout=25)
+    payload = api.get(sport, endpoint, {"date": kickoff.date().isoformat()}, ttl_hours=6)
+    if payload is None:
+        return None, "API-Sports не дал расписание на эту дату (возможно, лимит бесплатного тарифа)."
+    candidates = []
+    for event in payload.get("response") or []:
+        if not isinstance(event, dict):
+            continue
+        parsed = parse_api_sports(sport, event)
+        if parsed is None:
+            continue
+        event_time = parse_utc(parsed["kickoff"])
+        if (event_time and abs((kickoff - event_time).total_seconds()) <= 900
+                and _same_odds_team(parsed["home_name"] or "", match["home"] or "", sport)
+                and _same_odds_team(parsed["away_name"] or "", match["away"] or "", sport)):
+            candidates.append(event)
+    if len(candidates) != 1:
+        return None, ("API-Sports: матч не найден в расписании на эту дату." if not candidates
+                      else "API-Sports: несколько совпадений, ID не сохранён.")
+    found = _store_verified_api_sports_fixture(db, match, candidates[0])
+    return (found, "API-Sports: ID матча найден и сохранён." if found else
+            "API-Sports: конфликт существующих ID, автоматическая привязка отменена.")
+
+
+def refresh_match_odds(db_path: Path, match_id: int) -> str:
+    """Resolve missing provider IDs from actual fixtures, then fetch match odds."""
     load_local_env()
     with closing(connect(db_path)) as db:
         match = get_match(db, match_id)
@@ -301,6 +403,9 @@ def refresh_match_odds(db_path: Path, match_id: int) -> str:
             if fetched and datetime.now(timezone.utc) - fetched < timedelta(minutes=30):
                 return "Показаны сохранённые коэффициенты (получены менее 30 минут назад)."
         problem = ""
+        if not api_id and api_key and not api_key.startswith("your_"):
+            api_id, problem = _discover_api_sports_id(db, match)
+            print(f"  MATCH ID LOOKUP {match['sport']} #{match_id}: {problem}", flush=True)
         if api_id and api_key and not api_key.startswith("your_"):
             try:
                 api = ApiClient("api-sports", api_key, max_requests=1, delay=0, timeout=25)
@@ -311,6 +416,38 @@ def refresh_match_odds(db_path: Path, match_id: int) -> str:
                 problem = "API-Sports: котировок для матча пока нет. "
             except (RuntimeError, ValueError, urllib.error.URLError) as exc:
                 problem = "API-Sports: " + str(exc)[:160] + ". "
+
+        if not api_id and api_key and not api_key.startswith("your_"):
+            league_id, season = _api_sports_league_and_season(db, match)
+            if league_id and season and match["sport"] != "football":
+                # Odds by league are supported for hockey/basketball/volleyball.
+                # They may be available before fixture-by-date on a free plan.
+                cache_key = f"api_sports_odds:{match['sport']}:{league_id}:{season}"
+                row = db.execute("SELECT value FROM bot_metadata WHERE key=?",
+                                 (cache_key,)).fetchone()
+                fetched = parse_utc(row[0]) if row else None
+                recent = (fetched is not None and
+                          datetime.now(timezone.utc) - fetched < timedelta(minutes=30))
+                try:
+                    if not recent:
+                        api = ApiClient("api-sports", api_key, max_requests=1, delay=0, timeout=25)
+                        events, quotes = collect_api_sports(db, api, match["sport"],
+                                                            None, league_id, season, None)
+                        db.execute("""INSERT INTO bot_metadata(key,value) VALUES(?,?)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                                   (cache_key, datetime.now(timezone.utc).isoformat()))
+                        db.commit()
+                        print(f"  API-SPORTS LEAGUE ODDS {match['sport']} {league_id}/{season}: "
+                              f"events={events} quotes={quotes}", flush=True)
+                    found = _verified_odds_matches(db, match, "api-sports")
+                    if len(found) == 1:
+                        link_verified_event(db, "api-sports", match["sport"], found[0], match_id)
+                        db.commit()
+                        return "API-Sports: коэффициенты найдены по лиге и привязаны к матчу."
+                    if len(found) > 1:
+                        problem = "API-Sports: неоднозначное совпадение коэффициентов. "
+                except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+                    problem = "API-Sports: " + str(exc)[:160] + ". "
 
         league_key = THE_ODDS_LEAGUES.get((match["sport"],
                                             (match["competition"] or "").casefold().strip()))
@@ -340,7 +477,7 @@ def refresh_match_odds(db_path: Path, match_id: int) -> str:
                     return ("The Odds API: совпадение по двум командам и времени; "
                             + ("использован кеш лиги." if recently_loaded else "коэффициенты обновлены."))
                 if not matches:
-                    return ("The Odds API: в доступных котировках лиги пока нет этого матча "
+                    return ((problem + " ").strip() + " The Odds API: в доступных котировках лиги пока нет этого матча "
                             "(или отличается время начала). "
                             + ("Использован кеш лиги." if recently_loaded else "Данные лиги сохранены."))
                 return "The Odds API: неоднозначное совпадение; коэффициенты не привязаны."
