@@ -221,19 +221,19 @@ class Bot:
             matches = upcoming_matches(db, team_id)
         title = f"<b>{safe_html(team['name'])}</b> — {SPORT_NAMES[team['sport']]}"
         text = title + "\n\n<b>Ближайшие матчи (45 дней)</b>"
-        rows = []
+        # Keep news immediately visible, even when the team has many fixtures.
+        rows = [[button("📰 Получить новости (Groq)", f"n:{team_id}")]]
         if not matches:
             text += "\nПока нет матчей в нашем расписании. Это может быть пробел источника."
         for item in matches:
             opponent = item["away"] if item["home_team_id"] == team_id else item["home"]
             label = f"{format_kickoff(item['kickoff_utc'], self.tz_name).split(' (')[0]} · {opponent or '?'}"
             rows.append([button("🏟 " + label, f"m:{item['id']}")])
-        rows.extend([[button("📰 Получить новости (Groq)", f"n:{team_id}")],
-                     [button("🔎 Искать другую команду", "search"),
+        rows.extend([[button("🔎 Искать другую команду", "search"),
                       button("↩️ Виды спорта", "sports")]])
         self.send(chat_id, text, {"inline_keyboard": rows})
 
-    def show_match(self, chat_id: int, match_id: int) -> None:
+    def show_match(self, chat_id: int, match_id: int, selected_team_id: int) -> None:
         with closing(connect(self.db_path)) as db:
             match = get_match(db, match_id)
             if not match or match["sport"] not in SPORTS:
@@ -250,6 +250,7 @@ class Bot:
                "Коэффициенты и их актуальность проверяем отдельным запросом.")
         self.send(chat_id, msg, keyboard(
             [button("💰 Загрузить коэффициенты", f"o:{match_id}")],
+            [button("📰 Новости команды (Groq)", f"n:{selected_team_id}")],
             [button("↩️ К команде", "back"), button("🏟 Виды спорта", "sports")]))
 
     def show_news(self, chat_id: int, team_id: int) -> None:
@@ -284,7 +285,7 @@ class Bot:
             [button("🔄 Ещё раз запросить Groq", f"n:{team_id}")],
             [button("↩️ К команде", f"t:{team_id}")]))
 
-    def show_odds(self, chat_id: int, match_id: int, page: int = 0,
+    def show_odds(self, chat_id: int, match_id: int, selected_team_id: int, page: int = 0,
                   *, refresh: bool = False) -> None:
         note = ""
         if refresh:
@@ -301,6 +302,7 @@ class Bot:
             text += "\nНет сохранённых коэффициентов для этого матча."
             self.send(chat_id, text, keyboard(
                 [button("🔄 Повторить запрос", f"o:{match_id}")],
+                [button("📰 Новости команды (Groq)", f"n:{selected_team_id}")],
                 [button("↩️ К матчу", f"m:{match_id}")]))
             return
         text += (f"\nИсточник: {safe_html(odds['provider'])}; получено: "
@@ -331,6 +333,7 @@ class Bot:
                 controls.append(button("▶️", f"p:{match_id}:{page + 1}"))
             rows.append(controls)
         rows.append([button("🔄 Загрузить свежие", f"o:{match_id}")])
+        rows.append([button("📰 Новости команды (Groq)", f"n:{selected_team_id}")])
         rows.append([button("↩️ К матчу", f"m:{match_id}")])
         self.send(chat_id, text, {"inline_keyboard": rows})
 
@@ -385,10 +388,10 @@ class Bot:
             if action in ("m", "o", "p") and match and selected in (
                     match["home_team_id"], match["away_team_id"]):
                 if action == "m":
-                    return self.show_match(chat_id, entity_id)
+                    return self.show_match(chat_id, entity_id, selected)
                 if action == "o":
-                    return self.show_odds(chat_id, entity_id, refresh=True)
-                return self.show_odds(chat_id, entity_id,
+                    return self.show_odds(chat_id, entity_id, selected, refresh=True)
+                return self.show_odds(chat_id, entity_id, selected,
                                       page=int(parts[1]) if len(parts) > 1 else 0)
             return self.send(chat_id, "Выбери команду заново: /start")
 

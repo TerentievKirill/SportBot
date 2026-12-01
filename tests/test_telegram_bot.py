@@ -123,6 +123,8 @@ class BotTests(unittest.TestCase):
                    for item in row]
         self.assertIn(f"m:{self.match_id}", buttons)
         self.assertIn(f"n:{self.team_id}", buttons)
+        self.assertEqual(team["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
+                         f"n:{self.team_id}")
         with closing(connect(self.path)) as db:
             self.assertEqual(session(db, 42)["team_id"], self.team_id)
 
@@ -139,13 +141,25 @@ class BotTests(unittest.TestCase):
     def test_odds_button_triggers_refresh_and_persists_quote(self):
         self.bot.handle_update(cb(42, f"t:{self.team_id}"))
         self.bot.handle_update(cb(42, f"m:{self.match_id}"))
+        match_buttons = [item["callback_data"]
+                         for row in self.api.last_message()["reply_markup"]["inline_keyboard"]
+                         for item in row]
+        self.assertIn(f"n:{self.team_id}", match_buttons)
+        self.assertEqual(self.news_calls, [], "opening a match must not trigger Groq")
         self.bot.handle_update(cb(42, f"o:{self.match_id}"))
         self.assertEqual(self.odds_calls, [self.match_id])
         self.assertIn("1.8", self.api.last_message()["text"])
+        odds_buttons = [item["callback_data"]
+                        for row in self.api.last_message()["reply_markup"]["inline_keyboard"]
+                        for item in row]
+        self.assertIn(f"n:{self.team_id}", odds_buttons)
         with closing(connect(self.path)) as db:
             self.assertEqual(latest_odds(db, self.match_id)["quote_count"], 2)
         self.bot.handle_update(cb(42, f"p:{self.match_id}:0"))
         self.assertEqual(self.odds_calls, [self.match_id], "page switch must be offline")
+        self.bot.handle_update(cb(42, f"n:{self.team_id}"))
+        self.assertEqual(len(self.news_calls), 1,
+                         "news button on odds screen must request Groq only when clicked")
 
     def test_unlisted_user_cannot_run_paid_api(self):
         self.bot.handle_update(msg(99, "/start"))
