@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Screen ALL news-search titles with two Groq models: one request per model.
+"""Screen ALL news-search titles with Groq in bounded batches.
 
 Windows PowerShell:
   python -m pip install groq
@@ -28,6 +28,7 @@ from probe_api_sports import load_local_env
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODELS = ("openai/gpt-oss-20b",)
+BATCH_SIZE = 50
 PRICES_USD_PER_M = {
     "openai/gpt-oss-20b": (0.075, 0.30),
     "openai/gpt-oss-120b": (0.15, 0.60),
@@ -215,6 +216,19 @@ def screen_one_model(client, model: str, messages: list[dict]) -> dict:
             "finish_reason": payload["choices"][0].get("finish_reason")}
 
 
+def screen_batch_with_retry(client, model: str, messages: list[dict]) -> dict:
+    """Retry once only for malformed JSON, not for unrelated API failures."""
+    try:
+        return screen_one_model(client, model, messages)
+    except Exception as exc:
+        if not (isinstance(exc, json.JSONDecodeError) or
+                getattr(exc, "code", None) == "json_validate_failed" or
+                "json_validate_failed" in str(exc)):
+            raise
+        print(f"  {model}: invalid JSON; retrying batch once...", flush=True)
+        return screen_one_model(client, model, messages)
+
+
 def sample_review(articles: list[dict], model_results: dict,
                   count: int = 10) -> dict:
     """Deterministic examples for a quick manual relevance check."""
@@ -311,10 +325,11 @@ def main() -> int:
     print(f"Found {len(articles)} articles matching {args.team!r} in last {args.days} days")
     if not articles:
         return 0
-    messages = build_messages(args.team, articles)
-    print(f"Sending ALL {len(articles)} IDs + titles to each of {len(args.models)} model(s).")
-    print(f"Message size: {sum(len(x['content']) for x in messages)} characters; "
-          "article bodies are NOT included.")
+    batches = [articles[i:i + BATCH_SIZE]
+               for i in range(0, len(articles), BATCH_SIZE)]
+    print(f"Sending ALL {len(articles)} IDs + titles to each of {len(args.models)} model(s) "
+          f"in {len(batches)} batches of up to {BATCH_SIZE}.")
+    print("Article bodies are NOT included.")
     if args.dry_run:
         print("Dry-run: no model calls, no files written.")
         return 0
@@ -329,33 +344,49 @@ def main() -> int:
     client = Groq(api_key=key, timeout=120, max_retries=2)
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    prompt_hash = hashlib.sha256(json.dumps([
-        PROMPT_VERSION, messages, SCREEN_SCHEMA],
-        ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
     model_results = {}
     usage_summary = {}
     for model in args.models:
-        cache = outdir / f"screen_{model.split('/')[-1]}_{prompt_hash}.json"
-        was_cached = cache.exists() and not args.force
-        if was_cached:
-            record = json.loads(cache.read_text(encoding="utf-8"))
-            print(f"CACHE {model}")
-        else:
-            print(f"GROQ {model}: sending {len(articles)} titles...", flush=True)
+        clean = {"candidates": [], "uncertain_ids": [], "uncertain_articles": [],
+                 "excluded_ids": [], "invalid_or_duplicate_ids": []}
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        cached_batches = 0
+        for index, batch in enumerate(batches, 1):
+            messages = build_messages(args.team, batch)
+            prompt_hash = hashlib.sha256(json.dumps([
+                PROMPT_VERSION, messages, SCREEN_SCHEMA],
+                ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+            cache = outdir / f"screen_{model.split('/')[-1]}_{prompt_hash}.json"
+            was_cached = cache.exists() and not args.force
             try:
-                record = screen_one_model(client, model, messages)
+                if was_cached:
+                    record = json.loads(cache.read_text(encoding="utf-8"))
+                    cached_batches += 1
+                    print(f"CACHE {model}: batch {index}/{len(batches)}", flush=True)
+                else:
+                    print(f"GROQ {model}: batch {index}/{len(batches)}, "
+                          f"sending {len(batch)} titles...", flush=True)
+                    record = screen_batch_with_retry(client, model, messages)
+                batch_clean = validate_response(record["result"], batch)
+                if not was_cached:
+                    cache.write_text(json.dumps(record, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
             except Exception as exc:
-                print(f"ERROR {model}: {type(exc).__name__}: {str(exc)[:400]}")
-                print("No article was removed from the database. Check rate/quota limits.")
+                print(f"ERROR {model}: batch {index}/{len(batches)}: "
+                      f"{type(exc).__name__}: {str(exc)[:400]}", flush=True)
+                print("Screening incomplete; no decisions saved. Successful batches remain cached.")
                 return 1
-            cache.write_text(json.dumps(record, ensure_ascii=False, indent=2),
-                             encoding="utf-8")
-        clean = validate_response(record["result"], articles)
+            for field in clean:
+                clean[field].extend(batch_clean[field])
+            for field in usage:
+                usage[field] += int((record.get("usage") or {}).get(field) or 0)
+        clean["excluded_ids"].sort()
         model_results[model] = clean
-        usage = record.get("usage") or {}
-        usage_summary[model] = {"cached": was_cached,
-                                "prompt_tokens": usage.get("prompt_tokens"),
-                                "completion_tokens": usage.get("completion_tokens"),
+        usage_summary[model] = {"cached": cached_batches == len(batches),
+                                "batches": len(batches),
+                                "cached_batches": cached_batches,
+                                "prompt_tokens": usage["prompt_tokens"],
+                                "completion_tokens": usage["completion_tokens"],
                                 "estimated_paid_usd": estimate_usd(model, usage)}
         print(f"  {model}: selected={len(clean['candidates'])} "
               f"uncertain={len(clean['uncertain_ids'])} "
