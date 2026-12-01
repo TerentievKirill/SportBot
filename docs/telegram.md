@@ -8,10 +8,10 @@ Prototype interface (as of 2026-12-01) built on the existing canonical SQLite ca
 2. Tap sport → type the team's name as it appears in the canonical DB. Case-insensitive literal substring search; **no translation, no Cyrillic aliases, no spelling correction**. For example, `Chelsea`, not `челси` unless such a team actually exists in the database.
 3. Tap a team from the returned candidates → its next games within 45 days. These are **stored schedule records**, not a new schedule API call; absence means our sources may be incomplete.
 4. Tap a match → readable card (teams, competition, time, source, status) and **Load odds** button.
-5. Tap **Get news (Groq)** on the team → one **new Groq API request** to screen the archived article titles from the last 14 days; the selected articles and URLs are returned. Original news are never deleted. Each tap re-runs screening (`--force`) and stores decisions in `news_ai_screenings`.
+5. Tap **Get news (Groq)** on the team → one **new Groq API request** to screen the archived article titles from the last 14 days. The model also proposes concise **Russian headlines** and marks multiple articles about the same specific event. Telegram displays up to 8 grouped events, each with links to **all** its original publisher articles; source headlines are kept unchanged in the archive. Each tap re-runs screening (`--force`) and stores decisions, translations and event groups in `news_ai_screenings`.
 6. Tap **Load odds** on the match → a **fresh odds API request**, if we have an official API-Sports match ID, or a supported The Odds API league mapping. All returned markets are archived in SQLite. The UI shows **every stored outcome** in long, consecutive messages (split only to fit Telegram's message-length limit). No pagination buttons; a new refresh requires an explicit button click.
 
-No action silently translates names, invents injuries, equates provider IDs, or guarantees complete markets. News classification is **based on article headlines**, not validated medical information. Odds are bookmaker prices, not calculated win probabilities or betting volumes.
+No action silently translates **team names**, invents injuries, equates provider IDs, or guarantees complete markets. Russian **news headline wording** and article grouping are AI-generated **from English titles only**; translations are not independent fact checks. Odds are bookmaker prices, not calculated win probabilities or betting volumes.
 
 ## Create and secure the Telegram bot
 
@@ -62,7 +62,7 @@ The second command is optional if `fill_database.py` has just populated your RSS
 | Button | External calls | Saved data | Limitations |
 |---|---|---|---|
 | Sport selection, team search, upcoming matches, match detail | **None** | Last selected sport and team per user (`bot_sessions`) | Only what we have already imported. |
-| **Get news (Groq)** | New request to one selected Groq model; article titles sent, not bodies | `news_ai_screenings`, model report in `outputs/news_ai` | Needs a populated news archive, `GROQ_API_KEY` and available model quota. |
+| **Get news (Groq)** | New request to one selected Groq model; article titles sent, not bodies | `news_ai_screenings` (decisions, `title_ru`, `event_id`), model report in `outputs/news_ai` | AI groups articles into events based only on titles; needs populated news archive, `GROQ_API_KEY` and quota. Existing DB tables are migrated without clearing data. |
 | **Load odds** | If verified provider ID exists: one `/odds` request to API-Sports. Otherwise, for mapped league only: one The Odds API featured-markets request | Raw `odds_snapshots`, normalized `odds_quotes`, and verified event-to-match link | API-Sports free plans may reject odds. The Odds API costs credits and the fallback covers only known league names. |
 | Previously sent odds-page buttons ◀️/▶️ | **None** | Nothing new | Old buttons remain valid and now show the entire stored snapshot without a new provider request. |
 

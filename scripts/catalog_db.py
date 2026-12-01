@@ -190,6 +190,8 @@ CREATE TABLE IF NOT EXISTS news_ai_screenings (
     decision TEXT NOT NULL CHECK(decision IN ('selected','uncertain','rejected')),
     category TEXT,
     reason_ru TEXT,
+    title_ru TEXT,
+    event_id INTEGER,
     prompt_version TEXT NOT NULL,
     screened_at TEXT NOT NULL,
     PRIMARY KEY(article_id,team,model)
@@ -215,12 +217,20 @@ def ensure_news_ai_screenings(db: sqlite3.Connection) -> None:
         decision TEXT NOT NULL CHECK(decision IN ('selected','uncertain','rejected')),
         category TEXT,
         reason_ru TEXT,
+        title_ru TEXT,
+        event_id INTEGER,
         prompt_version TEXT NOT NULL,
         screened_at TEXT NOT NULL,
         PRIMARY KEY(article_id,team,model)
     )""")
     db.execute("""CREATE INDEX IF NOT EXISTS idx_news_ai_screenings_lookup
                   ON news_ai_screenings(team,decision,model)""")
+    # Existing VPS catalogs already have this table: migrate in place, never reset it.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(news_ai_screenings)")}
+    if "title_ru" not in columns:
+        db.execute("ALTER TABLE news_ai_screenings ADD COLUMN title_ru TEXT")
+    if "event_id" not in columns:
+        db.execute("ALTER TABLE news_ai_screenings ADD COLUMN event_id INTEGER")
 
 
 def _resolve(db: sqlite3.Connection, table: str, mapping: str, foreign_col: str,

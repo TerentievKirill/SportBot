@@ -144,7 +144,7 @@ def screened_news(db: sqlite3.Connection, team: str, model: str, *, days: int = 
     since = (now - timedelta(days=days)).isoformat(timespec="seconds")
     rows = db.execute("""
         SELECT a.id,a.title,a.canonical_url,a.published_at,
-            n.category,n.reason_ru,n.screened_at
+            n.category,n.reason_ru,n.title_ru,n.event_id,n.screened_at
         FROM news_ai_screenings n JOIN news_articles a ON a.id=n.article_id
         WHERE n.team=? COLLATE NOCASE AND n.model=? AND n.decision='selected'
           AND (a.published_at>=? OR a.first_seen_at>=?)

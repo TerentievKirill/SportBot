@@ -13,7 +13,7 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 - `odds_snapshots`: append-only raw odds JSON per provider/event/time
 - `odds_quotes`: searchable bookmaker/market/outcome/price rows tied to one snapshot
 - `news_sources`, `news_articles`, `news_article_sources`, `news_article_teams`
-- `news_ai_screenings`: selected/uncertain/rejected headline IDs per team and Groq model
+- `news_ai_screenings`: selected/uncertain/rejected headline IDs per team and Groq model, optional Russian AI headline (`title_ru`) and shared event ID (`event_id`) for grouping reports of the same event; schema upgrades in place
 - `bot_sessions`: selected sport and team for each authorized Telegram user
 - `bot_metadata`: Telegram long-polling update offset so restarts resume safely
 

@@ -12,9 +12,10 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from catalog_db import init_catalog
+from catalog_db import ensure_news_ai_screenings, init_catalog
 from screen_news_titles_groq import (
-    build_messages, load_search_matches, persist_screenings, sample_review, screen_one_model,
+    PROMPT_VERSION, SCREEN_SCHEMA, build_messages, load_search_matches, persist_screenings,
+    sample_review, screen_one_model,
     validate_response,
 )
 
@@ -61,6 +62,22 @@ class BulkNewsScreenTests(unittest.TestCase):
         self.assertEqual([], result["excluded_ids"])
         self.assertEqual([999, 1, 999], result["invalid_or_duplicate_ids"])
 
+    def test_russian_titles_and_event_ids_are_validated(self):
+        articles = load_search_matches(self.db, "Arsenal", 14)
+        result = validate_response({
+            "candidates": [
+                {"id": 1, "category": "injury", "reason_ru": "Травма",
+                 "title_ru": "  Травмирован полузащитник Арсенала  ", "event_id": 1},
+                {"id": 2, "category": "other", "reason_ru": "Контекст",
+                 "title_ru": "Другой материал", "event_id": 999},
+            ], "uncertain_ids": [],
+        }, articles)
+        self.assertEqual("Травмирован полузащитник Арсенала",
+                         result["candidates"][0]["title_ru"])
+        self.assertEqual([1, 2], [item["event_id"] for item in result["candidates"]])
+        self.assertIn("title_ru", SCREEN_SCHEMA["properties"]["candidates"]["items"]["required"])
+        self.assertIn("event_id", SCREEN_SCHEMA["properties"]["candidates"]["items"]["required"])
+
     def test_comparison_produces_examples_of_disagreement(self):
         articles = load_search_matches(self.db, "Arsenal", 14)
         results = {
@@ -91,13 +108,39 @@ class BulkNewsScreenTests(unittest.TestCase):
         self.assertEqual(3, self.db.execute(
             "SELECT COUNT(*) FROM news_articles").fetchone()[0])
 
+    def test_in_place_migration_keeps_existing_screenings(self):
+        self.db.execute("DROP TABLE news_ai_screenings")
+        self.db.execute("""CREATE TABLE news_ai_screenings (
+            article_id INTEGER NOT NULL, team TEXT NOT NULL, model TEXT NOT NULL,
+            decision TEXT NOT NULL, category TEXT, reason_ru TEXT,
+            prompt_version TEXT NOT NULL, screened_at TEXT NOT NULL,
+            PRIMARY KEY(article_id,team,model))""")
+        self.db.execute("""INSERT INTO news_ai_screenings
+            VALUES (1,'Arsenal','old-model','selected','injury','старое','v1','2026-11-30')""")
+        ensure_news_ai_screenings(self.db)
+        ensure_news_ai_screenings(self.db)  # must be safe on every startup
+        row = self.db.execute("""SELECT decision,reason_ru,title_ru,event_id
+            FROM news_ai_screenings WHERE article_id=1""").fetchone()
+        self.assertEqual(("selected", "старое", None, None), tuple(row))
+        articles = load_search_matches(self.db, "Arsenal", 14)
+        selected = {"candidates": [{"id": 1, "category": "injury",
+            "reason_ru": "Травма", "title_ru": "Травма игрока Арсенала", "event_id": 1}],
+            "uncertain_ids": [], "excluded_ids": [2]}
+        self.assertEqual(2, persist_screenings(self.db, "Arsenal", articles,
+                                                {"new-model": selected}))
+        row = self.db.execute("""SELECT title_ru,event_id,prompt_version
+            FROM news_ai_screenings WHERE article_id=1 AND model='new-model'""").fetchone()
+        self.assertEqual(("Травма игрока Арсенала", 1, PROMPT_VERSION), tuple(row))
+        self.assertEqual(3, self.db.execute("SELECT COUNT(*) FROM news_articles").fetchone()[0])
+
     def test_one_model_call_contains_all_titles(self):
         class FakeCompletions:
             def create(self, **kwargs):
                 self.args = kwargs
                 return SimpleNamespace(model_dump=lambda mode: {
                     "choices": [{"message": {"content": json.dumps({
-                        "candidates": [{"id": 1, "category": "injury", "reason_ru": "Травма"}],
+                        "candidates": [{"id": 1, "category": "injury", "reason_ru": "Травма",
+                                        "title_ru": "Травма игрока", "event_id": 1}],
                         "uncertain_ids": [2]})}, "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": 500, "completion_tokens": 50},
                 })
@@ -108,6 +151,7 @@ class BulkNewsScreenTests(unittest.TestCase):
         record = screen_one_model(client, "openai/gpt-oss-20b", messages)
         self.assertEqual([2], record["result"]["uncertain_ids"])
         self.assertTrue(fake.args["response_format"]["json_schema"]["strict"])
+        self.assertEqual("Травма игрока", record["result"]["candidates"][0]["title_ru"])
 
 
 if __name__ == "__main__":

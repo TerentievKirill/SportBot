@@ -18,7 +18,8 @@ from bot_data import (connect, find_teams, get_match, latest_odds, screened_news
 from catalog_db import import_fixture
 from odds_store import save_event
 from telegram_bot import (Bot, allowed_users, format_kickoff, refresh_match_odds,
-                          render_odds_messages, run_news_screen, _verified_odds_matches)
+                          render_news_messages, render_odds_messages, run_news_screen,
+                          _verified_odds_matches)
 
 
 class FakeTelegram:
@@ -137,6 +138,56 @@ class BotTests(unittest.TestCase):
         self.assertIn("https://example.org/news/1", text)
         self.bot.handle_update(cb(42, f"n:{self.team_id}"))
         self.assertEqual(len(self.news_calls), 2)
+
+    def test_russian_news_groups_duplicate_articles_and_keeps_all_sources(self):
+        now = self.now.isoformat()
+        with closing(connect(self.path)) as db:
+            # Three reports about one managerial departure and one injury.
+            for id_, title, title_ru, category, event_id, site in [
+                (2, "Wilcox leaves United", "Директор Уилкокс покинул Манчестер Юнайтед",
+                 "management_change", 2, "www.bbc.co.uk"),
+                (3, "Director Wilcox departs United", "Директор Уилкокс покинул Манчестер Юнайтед",
+                 "management_change", 2, "www.theguardian.com"),
+                (4, "Manchester United director leaves", "Директор Уилкокс покинул Манчестер Юнайтед",
+                 "management_change", 2, "www.skysports.com"),
+                (5, "Goalkeeper suffers injury", "Травмировался вратарь",
+                 "injury", 5, "www.espn.com"),
+            ]:
+                url = f"https://{site}/news/{id_}"
+                db.execute("""INSERT INTO news_articles
+                    (id,canonical_url,original_url,title,published_at,first_seen_at,last_seen_at)
+                    VALUES (?,?,?,?,?,?,?)""", (id_, url, url, title, now, now, now))
+                db.execute("""INSERT INTO news_ai_screenings
+                    (article_id,team,model,decision,category,reason_ru,title_ru,event_id,prompt_version,screened_at)
+                    VALUES (?,'Chelsea','openai/gpt-oss-20b','selected',?, 'проверить',?,?, 'v2', ?)""",
+                           (id_, category, title_ru, event_id, now))
+            db.commit()
+        before = len(self.api.calls)
+        self.bot.handle_update(cb(42, f"t:{self.team_id}"))
+        self.bot.handle_update(cb(42, f"n:{self.team_id}"))
+        self.assertEqual(len(self.news_calls), 1, "only one new Groq request")
+        messages = [payload for method, payload in self.api.calls[before:]
+                    if method == "sendMessage"]
+        output = "\n".join(item["text"] for item in messages)
+        self.assertIn("🏢 Руководство", output)
+        self.assertEqual(1, output.count("Директор Уилкокс покинул Манчестер Юнайтед"))
+        self.assertIn("Травмировался вратарь", output)
+        self.assertIn("https://www.bbc.co.uk/news/2", output)
+        self.assertIn("https://www.theguardian.com/news/3", output)
+        self.assertIn("https://www.skysports.com/news/4", output)
+        self.assertIn("https://www.espn.com/news/5", output)
+        self.assertIn("Chelsea player injured", output, "old records remain readable")
+
+    def test_news_messages_split_without_losing_source_urls(self):
+        articles = [{"id": n, "event_id": 1, "title_ru": "Событие",
+                     "category": "other", "canonical_url": f"https://example.org/very-long-path/{n:06d}"}
+                    for n in range(180)]
+        chunks = render_news_messages("Chelsea", 14, articles)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(chunk) < 4096 for chunk in chunks))
+        joined = "\n".join(chunks)
+        self.assertIn("https://example.org/very-long-path/000000", joined)
+        self.assertIn("https://example.org/very-long-path/000179", joined)
 
     def test_odds_button_triggers_refresh_and_persists_quote(self):
         self.bot.handle_update(cb(42, f"t:{self.team_id}"))

@@ -41,6 +41,15 @@ THE_ODDS_LEAGUES = {
     ("basketball", "nba"): "basketball_nba",
 }
 
+NEWS_CATEGORIES_RU = {
+    "injury": "🏥 Травмы", "suspension": "🚫 Дисквалификации",
+    "return": "✅ Возвращение", "transfer": "🔄 Трансферы",
+    "conflict": "⚡ Конфликты", "coach_change": "👔 Тренерский штаб",
+    "management_change": "🏢 Руководство", "contract": "📝 Контракты",
+    "availability": "👥 Состав", "fatigue": "✈️ Усталость и нагрузка",
+    "motivation": "🔥 Мотивация", "other": "📌 Другие события",
+}
+
 
 def safe_html(value: object) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
@@ -63,6 +72,83 @@ def format_kickoff(value: str | None, tz_name: str) -> str:
         return f"{local:%d.%m %H:%M} ({tz_name})"
     except ZoneInfoNotFoundError:
         return f"{dt:%d.%m %H:%M} UTC"
+
+
+def news_source_label(url: str) -> str:
+    """Human-friendly source name, without implying the article was verified."""
+    host = (urlsplit(url).hostname or "").removeprefix("www.").lower()
+    known = {
+        "bbc.co.uk": "BBC", "bbc.com": "BBC", "espn.com": "ESPN",
+        "theguardian.com": "The Guardian", "skysports.com": "Sky Sports",
+    }
+    if host == "nytimes.com" and "/athletic/" in url:
+        return "The Athletic"
+    return known.get(host, host or "Источник")
+
+
+def render_news_messages(team: str, days: int, news: list[dict],
+                         *, max_events: int = 8) -> list[str]:
+    """Group Groq-selected headlines by event ID, preserving every source link."""
+    grouped: dict[int, dict] = {}
+    for row in news:
+        group_id = row.get("event_id") or row["id"]
+        if group_id not in grouped:
+            grouped[group_id] = {"headline": row.get("title_ru") or row["title"],
+                                 "has_ru": bool(row.get("title_ru")),
+                                 "category": row.get("category"), "articles": []}
+        elif not grouped[group_id]["has_ru"] and row.get("title_ru"):
+            grouped[group_id]["headline"] = row["title_ru"]
+            grouped[group_id]["has_ru"] = True
+        grouped[group_id]["articles"].append(row)
+    events = list(grouped.values())[:max_events]
+    header = (f"📰 <b>{safe_html(team)}: новости за {days} дней</b>\n"
+              f"Показано событий: {len(events)}, публикаций: {sum(len(e['articles']) for e in events)}.\n"
+              "<i>Отбор только по заголовкам; подробности требуют проверки.</i>")
+    if not events:
+        return [header + "\n\nПодходящих заголовков не найдено (или архив пуст)."]
+    blocks = []
+    for event in events:
+        category = NEWS_CATEGORIES_RU.get(event["category"], "📌 События")
+        event_header = (f"\n\n<b>{safe_html(category)}</b>\n"
+                        f"{safe_html((event['headline'] or 'Без названия')[:180])}")
+        links = []
+        seen_urls = set()
+        labels: dict[str, int] = {}
+        for article in event["articles"]:
+            url = str(article.get("canonical_url") or "")
+            if urlsplit(url).scheme != "https" or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            source = news_source_label(url)
+            labels[source] = labels.get(source, 0) + 1
+            caption = source if labels[source] == 1 else f"{source} ({labels[source]})"
+            links.append(f'<a href="{safe_html(url)}">{safe_html(caption)}</a>')
+        if not links:
+            blocks.append(event_header)
+            continue
+        block = event_header + "\nИсточники: "
+        for link in links:
+            addition = (", " if not block.endswith("Источники: ") else "") + link
+            if len(block) + len(addition) > 2600 and not block.endswith("Источники: "):
+                blocks.append(block)
+                block = event_header + " (продолжение)\nИсточники: " + link
+            else:
+                block += addition
+        blocks.append(block)
+
+    messages = []
+    current = header
+    continuation = f"📰 <b>{safe_html(team)}: продолжение новостей</b>"
+    for block in blocks:
+        if len(current) + len(block) > 3600 and current != header:
+            messages.append(current)
+            current = continuation
+        current += block
+    messages.append(current)
+    if len(messages) > 1:
+        messages = [f"<i>Часть {i}/{len(messages)}</i>\n" + part
+                    for i, part in enumerate(messages, 1)]
+    return messages
 
 
 def render_odds_messages(match: dict, odds: dict, note: str = "") -> list[str]:
@@ -316,22 +402,15 @@ class Bot:
             return
         with closing(connect(self.db_path)) as db:
             news = screened_news(db, team["name"], self.news_model,
-                                 days=self.news_days, limit=8)
-        text = f"📰 <b>{safe_html(team['name'])}: отобранные Groq новости</b>\n"
-        text += (f"За последние {self.news_days} дней: {len(news)} показано.\n"
-                 "Отбор выполнен по заголовкам; факты нужно проверять в статьях.\n")
-        if not news:
-            text += "\nПодходящих заголовков не найдено (или архив новостей пуст)."
-        for row in news:
-            title = safe_html((row["title"] or "Без названия")[:110])
-            url = str(row["canonical_url"] or "")
-            if urlsplit(url).scheme == "https":
-                title = f'<a href="{safe_html(url)}">{title}</a>'
-            category = safe_html(row["category"] or "событие")
-            text += f"\n• [{category}] {title}"
-        self.send(chat_id, text, keyboard(
+                                 days=self.news_days, limit=100)
+        messages = render_news_messages(team["name"], self.news_days, news)
+        buttons = keyboard(
             [button("🔄 Ещё раз запросить Groq", f"n:{team_id}")],
-            [button("↩️ К команде", f"t:{team_id}")]))
+            [button("↩️ К команде", f"t:{team_id}")])
+        for index, message in enumerate(messages):
+            if index:
+                time.sleep(1.1)
+            self.send(chat_id, message, buttons if index == len(messages) - 1 else None)
 
     def show_odds(self, chat_id: int, match_id: int, selected_team_id: int,
                   *, refresh: bool = False) -> None:
