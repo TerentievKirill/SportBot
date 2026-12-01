@@ -19,6 +19,8 @@ This is the canonical SQLite model. Experimental API caches and `external_matche
 
 One entity can have IDs from several providers. Equal names are **not** enough to merge entities. A new SportsAPI.app importer may automatically verify an exact cross-provider fixture when sport, both participants in order and kickoff (within 15 minutes) agree uniquely; then it links both providers' match/team/player IDs and the identically named competition. All other identities remain isolated for manual inspection.
 
+To audit existing duplicate team candidates and conflicting schedules **without changing the catalog**, run `python scripts/audit_teams.py`. See [team identity audit](team_identity_audit.md) for options, report semantics and safety warnings.
+
 News links are technical **mentions** and do not establish that a claim about injury or availability is true.
 The Telegram news button re-runs title screening on demand; its saved decisions are **not** verified medical or transfer facts. See [Telegram demo](telegram.md).
 
