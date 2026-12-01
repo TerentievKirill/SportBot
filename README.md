@@ -2,4 +2,9 @@
 
 Experimental sports data integrations and research.
 
-See [API research](docs/api-sources.md) for the current provider shortlist.
+Developer notes (the public README intentionally stays short):
+
+- [Setup, `.env` keys and commands](docs/cli-reference.md)
+- [Bookmaker odds: bulk collection, all options and SQLite history](docs/odds.md)
+- [API research and provider limitations](docs/api-sources.md)
+- [Canonical database and provider IDs](docs/data_model_v2.md)

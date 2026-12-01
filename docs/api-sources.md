@@ -1,6 +1,6 @@
 # Sports data API research
 
-Updated 2026-11-30. Provider coverage, accuracy and free quotas must be checked against real responses for the required competitions.
+Updated 2026-12-01. Provider coverage, accuracy and free quotas must be checked against real responses for the required competitions. For executable commands and all flags see [developer CLI reference](cli-reference.md); for bookmaker markets and history see [odds collector guide](odds.md).
 
 | Provider | Sports | Candidate data | Trial / entry price | Main question | Status |
 |---|---|---|---|---|---|
@@ -39,30 +39,7 @@ Do not equate “league listed” with “full statistics available.” Report u
 
 ## Bookmaker odds bulk experiments
 
-`scripts/collect_odds.py` saves an **append-only history** in `odds_events`, `odds_snapshots` (complete raw JSON), and `odds_quotes` (searchable prices). It creates these tables in the existing database without deleting sports/news data. Missing/unrecognized market shapes remain in `raw_event`; provider odds IDs are only linked to canonical matches when already known or when manually verified.
-
-Try a dry run without spending credits:
-
-```powershell
-python scripts/collect_odds.py --provider api-sports --sport football --date 2026-12-01 --dry-run
-python scripts/collect_odds.py --provider the-odds-api --league soccer_epl --dry-run
-python scripts/collect_odds.py --provider odds-api-io --sport football --league england-premier-league --bookmakers Bet365,Unibet --dry-run
-```
-
-For real collection, remove `--dry-run` after configuring the matching key in `.env`. Then inspect `python scripts/collect_odds.py list --sport football`. To view the latest snapshot's individual prices:
-
-```powershell
-python scripts/collect_odds.py quotes --provider api-sports --sport football --event-id 1649502 --limit 1000
-python scripts/collect_odds.py --provider the-odds-api --league soccer_epl --event-id REPLACE_WITH_EVENT_ID --all-markets
-```
-
-- **API-Sports:** football `GET /odds?date=YYYY-MM-DD&page=N` retrieves up to 10 fixtures per page; pagination is automatic. The remaining integrated sports (hockey/basketball/volleyball) support `--league <provider league ID> --season <provider season>`, or any supported sport via `--match <ID>`. There is no API-Sports tennis key here. Do not pass `--markets` to receive all offered bets. Football pre-match prices refresh approximately every 3 hours; other sports less frequently.
-- **The Odds API:** one `--league soccer_epl` call gets *all currently priced matches* in that competition for the featured `h2h,spreads,totals` markets. Other types need a separate `--event-id <provider ID>`; add `--all-markets` to discover all currently offered markets and request them, but **each market/region consumes additional credits**. No free all-sports/all-markets bulk dump exists.
-- **Odds-API.io:** `GET /v3/events` discovers upcoming fixtures, followed by `/v3/odds/multi` in batches of **up to 10 events per request**. `--bookmakers` is required and must be chosen from those allowed by the account. Omitting `--markets` asks for the full available line. `--event-ids 123,456` skips discovery. API key needed for odds; current price starts at €59/mo.
-- `--max-requests` controls HTTP requests in this run, **not the credit cost** billed by The Odds API. `--delay` spaces them out. The list can contain unlinked odds events; verify the team names and kickoff before manually linking `python scripts/collect_odds.py link --provider ... --sport football --event-id ... --canonical-match-id ...`.
-- If football API-Sports runs out of the local request budget during pagination, the console prints `--start-page N` to continue from the next page. Odds-API.io prints the remaining IDs to pass to `--event-ids`; this avoids re-requesting completed batches.
-
-Primary documentation: [API-Football odds](https://www.api-football.com/documentation-v3), [The Odds API v4](https://the-odds-api.com/liveapi/guides/v4/), [Odds-API.io markets](https://odds-api.io/markets), [Odds-API.io bulk](https://odds-api.io/blog/compare-odds-multiple-bookmakers-api).
+Implemented odds collection supports three providers and append-only SQLite history, including full original JSON for exotic markets. The bulk limits, **all CLI flags**, separate keys, dry runs, examples, request/credit accounting, resume rules, manual ID matching and `odds_events` / `odds_snapshots` / `odds_quotes` tables are documented in **[Bookmaker odds: collection and stored history](odds.md)**.
 
 ## First experiments
 

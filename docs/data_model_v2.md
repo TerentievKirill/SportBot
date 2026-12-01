@@ -20,6 +20,8 @@ News links are technical **mentions** and do not establish that a claim about in
 
 Odd quotes are observed bookmaker *prices*, not win probabilities calculated by SportBot, and do not represent stake volume. Missing markets do not imply a bookmaker offers no bets at all.
 
+For all odds collector options, provider-specific bulk limits, repeat snapshots and verified manual links see [docs/odds.md](odds.md).
+
 ## Clean start (Windows PowerShell)
 
 Close all running SportBot processes before reset.
