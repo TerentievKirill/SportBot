@@ -72,6 +72,10 @@ INSTRUCTION = (
     "фактор: травма, дисквалификация, возвращение, трансфер, контракт, "
     "конфликт, изменение тренера, доступность игрока, усталость, мотивация "
     "или другое конкретное обстоятельство, способное влиять на будущую игру. "
+    "В хоккее и баскетболе заголовок может называть только фамилию игрока "
+    "или короткое прозвище команды. Если связь с указанным клубом не очевидна "
+    "из заголовка и надёжного знания состава, помечай uncertain_ids, а не "
+    "выдумывай принадлежность спортсмена. "
     "Если заголовок о другом клубе, другой игре, общем результате/тактике "
     "или спорном решении VAR без последствий для состава — не включай. "
     "Если по заголовку нельзя уверенно решить, добавляй ID в uncertain_ids, "
@@ -93,23 +97,43 @@ INSTRUCTION = (
 
 
 def load_search_matches(db: sqlite3.Connection, team: str, days: int,
-                        now: datetime | None = None) -> list[dict]:
-    """Exactly the same loose substring search as news_collector.py search."""
+                        now: datetime | None = None,
+                        sport: str | None = None) -> list[dict]:
+    """Select headlines for AI screening without hiding player-only news.
+
+    NHL/NBA headlines often name only the player or the club nickname. Send
+    the complete hockey/basketball RSS set to Groq instead of silently dropping
+    articles that do not spell out the team's full canonical name.
+    """
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=days)).isoformat(timespec="seconds")
-    rows = db.execute("""
-        SELECT DISTINCT id,title,description,article_text,published_at,
-               first_seen_at,canonical_url,download_status
-        FROM news_articles
-        WHERE first_seen_at >= ? OR published_at >= ?
-    """, (since, since)).fetchall()
+    if sport is None:
+        found = db.execute("SELECT DISTINCT sport FROM teams WHERE name=? COLLATE NOCASE",
+                           (team,)).fetchall()
+        sport = found[0][0] if len(found) == 1 else None
+    if sport:
+        rows = db.execute("""
+            SELECT DISTINCT a.id,a.title,a.description,a.article_text,
+                   a.published_at,a.first_seen_at,a.canonical_url,a.download_status
+            FROM news_articles a
+            JOIN news_article_sources x ON x.article_id=a.id
+            JOIN news_sources s ON s.id=x.source_id
+            WHERE s.sport=? AND (a.first_seen_at>=? OR a.published_at>=?)
+        """, (sport, since, since)).fetchall()
+    else:
+        rows = db.execute("""
+            SELECT DISTINCT id,title,description,article_text,published_at,
+                   first_seen_at,canonical_url,download_status
+            FROM news_articles
+            WHERE first_seen_at>=? OR published_at>=?
+        """, (since, since)).fetchall()
     matched = []
     for article in rows:
         item = dict(article)
         haystack = " ".join((item.get("title") or "",
                              item.get("description") or "",
                              item.get("article_text") or ""))
-        if team.casefold() in haystack.casefold():
+        if sport in {"hockey", "basketball"} or team.casefold() in haystack.casefold():
             matched.append(item)
     matched.sort(key=lambda a: a.get("published_at") or "", reverse=True)
     return matched
@@ -262,6 +286,8 @@ def main() -> int:
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Two-model bulk screening of sports news titles")
     parser.add_argument("--team", default="Arsenal")
+    parser.add_argument("--sport", choices=("football", "hockey", "basketball", "volleyball", "tennis"),
+                        help="Only use RSS feeds for this sport; NHL/NBA screen all titles")
     parser.add_argument("--days", type=int, default=14)
     parser.add_argument("--db", default=str(ROOT / "data" / "sportbot.sqlite3"))
     parser.add_argument("--models", nargs="+", choices=list(PRICES_USD_PER_M),
@@ -279,7 +305,7 @@ def main() -> int:
                          uri=True)
     db.row_factory = sqlite3.Row
     try:
-        articles = load_search_matches(db, args.team, args.days)
+        articles = load_search_matches(db, args.team, args.days, sport=args.sport)
     finally:
         db.close()
     print(f"Found {len(articles)} articles matching {args.team!r} in last {args.days} days")
