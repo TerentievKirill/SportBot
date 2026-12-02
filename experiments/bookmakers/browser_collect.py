@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
@@ -62,8 +63,6 @@ def collect(page, url, timeout, pause, result):
             result.setdefault("at", datetime.now(timezone.utc).isoformat())
             result["rows"] = list(found.values())
 
-    pending_app_events = []
-
     def record_denial(detail):
         denied.append(detail["status"])
         if "access_response" not in result or detail["status"] == 429:
@@ -71,19 +70,17 @@ def collect(page, url, timeout, pause, result):
 
     def check_response(response):
         if urlsplit(response.url).hostname == host and response.status in (403, 429):
-            parsed = urlsplit(response.url)
             detail = {
-                "status": response.status, "path": parsed.path,
+                "status": response.status, "path": urlsplit(response.url).path,
                 "resource_type": response.request.resource_type,
+                "method": response.request.method,
             }
-            # A clean, ordinary browser also receives INVALID_TOKEN from this
-            # background POST while the public line is available. Do not retry
-            # or modify that request; classify its response separately.
+            # Background HTTP errors alone do not establish whether the public
+            # document is accessible. Record them without replaying requests.
             if (host == "winline.kz" and response.status == 403
-                    and parsed.path == "/api/init/app-event"
-                    and response.request.resource_type == "fetch"
-                    and response.request.method == "POST"):
-                pending_app_events.append((response, detail))
+                    and detail["resource_type"] in ("fetch", "xhr")):
+                result.setdefault("background_warnings", []).append(detail)
+                logging.warning("Winline background HTTP 403: %s", detail)
             else:
                 record_denial(detail)
 
@@ -92,20 +89,10 @@ def collect(page, url, timeout, pause, result):
             raise PermissionError("HTTP 429")
         if page.get_by_text("Verify you are human", exact=False).count():
             raise PermissionError("Human verification")
-        while pending_app_events:
-            response, detail = pending_app_events.pop(0)
-            try:
-                body = response.json()
-            except (BrowserError, ValueError):
-                body = None
-            if isinstance(body, dict) and body.get("error") == "INVALID_TOKEN":
-                detail["error"] = "INVALID_TOKEN"
-                result.setdefault("background_warnings", []).append(detail)
-                logging.warning("Winline background app-event returned INVALID_TOKEN: %s", detail)
-            else:
-                record_denial(detail)
-        if 429 in denied:
-            raise PermissionError("HTTP 429")
+        if host == "winline.kz" and page.get_by_text(
+                re.compile(r"^(Access denied|Доступ запрещ[её]н|Forbidden|HTTP ERROR 403)$", re.I)
+        ).count():
+            raise PermissionError("Public document access restricted")
         if denied:
             if host == "winline.kz" and result["access_response"]["resource_type"] == "fetch":
                 save_visible_winline_rows()
@@ -116,6 +103,8 @@ def collect(page, url, timeout, pause, result):
     try:
         response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
         http_status = response.status if response else None
+        if host == "winline.kz" and http_status in (403, 429):
+            raise PermissionError(f"HTTP {http_status} on public document")
         check_access()
         rows = page.locator(ROW_SELECTORS[host])
         stage = "match_rows"
@@ -169,8 +158,16 @@ def collect(page, url, timeout, pause, result):
             result["status"] = "scroll_limit"
         check_access()
         result.setdefault("status", "captured" if found else "no_prematch_rows")
+        if result.get("background_warnings"):
+            if not found or not any(row.get("odds") for row in found.values()):
+                raise PermissionError("HTTP 403 with no accessible public odds")
+            if result["status"] in ("captured", "no_more_rows_after_scroll"):
+                result["status"] = "captured_with_background_403"
     except BrowserTimeout:
         check_access()
+        if result.get("background_warnings") and not any(
+                row.get("odds") for row in result.get("rows", [])):
+            raise PermissionError("HTTP 403 with no accessible public odds") from None
         result["status"] = "timeout"
         result["diagnostic"] = {
             "stage": stage, "path": urlsplit(page.url).path,
@@ -198,7 +195,7 @@ def main():
         with pw.chromium.launch(headless=False) as browser:
             page = browser.new_context().new_page()
             for url in queue:
-                if observations.get(url, {}).get("status") in ("captured", "no_more_rows_after_scroll"):
+                if observations.get(url, {}).get("status") in ("captured", "no_more_rows_after_scroll", "captured_with_background_403"):
                     continue
                 result = observations[url] = {"rows": []}
                 try:
