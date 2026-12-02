@@ -30,6 +30,7 @@ EXTRACT = r"""(elements, host) => elements.map(el => {
         };
     }
     const match = el.closest('.event-item');
+    if (!match) return {};
     const group = el.closest('.events-group-tournament,.sport-container__tournament');
     const kickoff = match.innerText.split('\n').find(t => /^(?:(?:Сегодня|Завтра) |\d{1,2} [а-я]+ )\d{2}:\d{2}$/i.test(t));
     if (!kickoff || !group) return {};
@@ -45,7 +46,13 @@ def collect(page, url, timeout, pause, result):
     denied = []
     def check_response(response):
         if urlsplit(response.url).hostname == host and response.status in (403, 429):
+            parsed = urlsplit(response.url)
             denied.append(response.status)
+            if "access_response" not in result or response.status == 429:
+                result["access_response"] = {
+                    "status": response.status, "path": parsed.path,
+                    "resource_type": response.request.resource_type,
+                }
 
     def check_access():
         if 429 in denied:
@@ -55,15 +62,27 @@ def collect(page, url, timeout, pause, result):
         if denied:
             raise PermissionError("HTTP 403")
 
+    stage = "navigation"
     page.on("response", check_response)
     try:
-        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+        response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+        http_status = response.status if response else None
         check_access()
         rows = page.locator(ROW_SELECTORS[host])
-        ready = rows.first
+        stage = "match_rows"
+        rows.first.wait_for(state="attached", timeout=timeout)
         if host == "1xbet.kz":
-            ready = page.locator("main li.dashboard-game .ui-market__value").first
-        ready.wait_for(state="attached", timeout=timeout)
+            stage = "odds"
+            odds = rows.locator(".ui-market__value")
+            try:
+                odds.first.wait_for(state="attached", timeout=timeout)
+            except BrowserTimeout:
+                check_access()
+                result.update(status="odds_timeout", diagnostic={
+                    "stage": stage, "http_status": http_status,
+                    "match_rows": rows.count(), "odds_elements": odds.count(),
+                })
+        stage = "extract"
         found = {}
         result.update(at=datetime.now(timezone.utc).isoformat(), rows=[])
         for _ in range(35):
@@ -104,6 +123,10 @@ def collect(page, url, timeout, pause, result):
     except BrowserTimeout:
         check_access()
         result["status"] = "timeout"
+        result["diagnostic"] = {
+            "stage": stage, "path": urlsplit(page.url).path,
+            "match_rows": page.locator(ROW_SELECTORS[host]).count() if stage != "navigation" else None,
+        }
     finally:
         result["elapsed_seconds"] = round(monotonic() - started, 3)
         page.remove_listener("response", check_response)

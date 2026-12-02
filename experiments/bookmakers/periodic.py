@@ -170,6 +170,14 @@ def extract(pages, catalog, leagues):
 
 def append(db, run_id, rows):
     refs, links, aliases, _, _ = seeds()
+    for url, league, home, away, start in db.execute("""
+        SELECT url, league, home, away, kickoff_local FROM (
+            SELECT url, league, home, away, kickoff_local,
+                   ROW_NUMBER() OVER (PARTITION BY url ORDER BY observed_utc DESC, rowid DESC) AS newest
+            FROM observations WHERE source = 'Olimpbet'
+        ) WHERE newest = 1
+    """):
+        refs[url] = {"url": url, "league": league, "names": (home, away), "start": start}
     refs.update({r["url"]: r for r in rows if r["source"]=="Olimpbet"})
     index = defaultdict(set)
     for ref in refs.values():
@@ -234,6 +242,9 @@ def log_page(run_id, source, url, entry):
         run_id, source, status, len(entry.get("rows", [])), entry.get("elapsed_seconds"),
         entry.get("error"), url,
     )
+    for key in ("access_response", "retry_access_response", "diagnostic"):
+        if key in entry:
+            logging.warning("page detail run=%s source=%s url=%s %s=%s", run_id, source, url, key, entry[key])
 
 
 def collect_source(host, urls, directory, headed):
@@ -272,6 +283,9 @@ def collect_source(host, urls, directory, headed):
                                 collect(page, url, 15000, 1200, retry)
                             except Error as retry_error:
                                 raise PermissionError(f"HTTP 403; retry failed: {type(retry_error).__name__}") from None
+                            finally:
+                                if retry.get("access_response"):
+                                    entry["retry_access_response"] = retry["access_response"]
                             if retry.get("status") == "timeout":
                                 raise PermissionError("HTTP 403; retry timed out")
                             entry = pages[url] = retry
@@ -357,7 +371,7 @@ def live_pages(queue, statuses, directory, headed, parallel_sources):
     return result, durations
 
 
-def cycle(db, args, queue, statuses):
+def cycle(db, args, queue, statuses, host=None):
     run_id, started, clock = str(uuid4()), utc(), monotonic()
     directory=args.output/run_id
     directory.mkdir(parents=True)
@@ -370,6 +384,8 @@ def cycle(db, args, queue, statuses):
     try:
         if args.input:
             pages = json.loads(args.input.read_text(encoding="utf-8"))
+            if host:
+                pages = {url: data for url, data in pages.items() if urlsplit(url).hostname == host}
         else:
             pages, durations = live_pages(queue, statuses, directory, args.headed, args.parallel_sources)
             report["source_duration_seconds"] = durations
@@ -378,11 +394,15 @@ def cycle(db, args, queue, statuses):
         rows=extract(pages,catalog,leagues)
         with db:
             report["matching"]=append(db,run_id,rows)
+        report["observations_by_source"] = dict(Counter(r["source"] for r in rows))
         report["page_statuses"]=dict(Counter(p.get("status","recorded") for p in pages.values()))
         report["pages"] = {u: {"status": p.get("status","recorded"),
                                "rows": len(p.get("rows",[])),
                                "duration_seconds": p.get("elapsed_seconds"),
                                "error": p.get("error"),
+                               "diagnostic": p.get("diagnostic"),
+                               "access_response": p.get("access_response"),
+                               "retry_access_response": p.get("retry_access_response"),
                                "retried_http_403": p.get("retried_http_403", False)} for u,p in pages.items()}
         report["markets_by_sport"] = {
             sport: dict(Counter(m["market"] for r in rows if r["sport"]==sport for m in r["markets"]))
@@ -412,17 +432,26 @@ def cycle(db, args, queue, statuses):
             report.get("matching"), report.get("freshness_seconds"), report.get("error"),
             directory / "report.json",
         )
-    return any(p.get("status") in BLOCKED for p in pages.values())
+    if any(p.get("status") in BLOCKED for p in pages.values()):
+        return 2
+    if not rows:
+        logging.warning("No observations saved run=%s", run_id)
+        return 1
+    return 0
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+def main(host=None):
+    description = f"Collect {HOSTS[host]} once and append to SQLite." if host else __doc__
+    parser=argparse.ArgumentParser(description=description)
     parser.add_argument("--pages",type=Path,default=ROOT/"fixtures/periodic-pages.json")
     parser.add_argument("--input",type=Path,help="Import already captured observations without network")
     parser.add_argument("--output",type=Path,default=ROOT/"outputs/periodic")
     parser.add_argument("--headed",action="store_true")
-    parser.add_argument("--parallel-sources", type=int, choices=(1, 2, 3), default=3,
-                        help="Maximum number of concurrent bookmaker browsers (default: 3)")
+    if host:
+        parser.set_defaults(parallel_sources=1)
+    else:
+        parser.add_argument("--parallel-sources", type=int, choices=(1, 2, 3), default=3,
+                            help="Maximum number of concurrent bookmaker browsers (default: 3)")
     args=parser.parse_args()
     queue=json.loads(args.pages.read_text(encoding="utf-8"))
     for url in queue:
@@ -430,6 +459,8 @@ def main():
         prefix = {"olimpbet.kz": "/line/", "1xbet.kz": "/ru/line/", "winline.kz": "/sport/"}
         if parsed.scheme!="https" or parsed.netloc not in HOSTS or parsed.query or parsed.fragment or not parsed.path.startswith(prefix.get(parsed.netloc,"/invalid/")):
             parser.error(f"Unexpected or non-public URL: {url}")
+    if host:
+        queue = [url for url in queue if urlsplit(url).hostname == host]
     statuses = {}
     if not args.input:
         try:
@@ -450,10 +481,7 @@ def main():
         with closing(sqlite3.connect(data/"periodic.sqlite3")) as db:
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript(SCHEMA)
-            if cycle(db, args, queue, statuses):
-                logging.warning("Collector stopped after source access restriction")
-                return 2
-    return 0
+            return cycle(db, args, queue, statuses, host)
 
 
 if __name__=="__main__":
