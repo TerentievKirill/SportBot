@@ -268,7 +268,7 @@ def collect_source(host, urls, directory, headed):
                         try:
                             collect(page, url, 15000, 1200, entry)
                         except PermissionError as exc:
-                            if str(exc) != "HTTP 403" or retried_forbidden:
+                            if str(exc) != "HTTP 403" or retried_forbidden or entry["rows"]:
                                 raise
                             retried_forbidden = True
                             entry.update(status="access_restricted", error=str(exc), retried_http_403=True)
@@ -284,6 +284,8 @@ def collect_source(host, urls, directory, headed):
                             except Error as retry_error:
                                 raise PermissionError(f"HTTP 403; retry failed: {type(retry_error).__name__}") from None
                             finally:
+                                if retry["rows"] and not entry["rows"]:
+                                    entry.update(rows=retry["rows"], at=retry["at"])
                                 if retry.get("access_response"):
                                     entry["retry_access_response"] = retry["access_response"]
                             if retry.get("status") == "timeout":

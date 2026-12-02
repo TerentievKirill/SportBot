@@ -7,6 +7,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
+from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +45,23 @@ def collect(page, url, timeout, pause, result):
     host = urlsplit(url).hostname
     started = monotonic()
     denied = []
+
+    def save_visible_winline_rows():
+        # Read the current document once, without waiting, scrolling or navigating.
+        if urlsplit(page.url)._replace(query="", fragment="").geturl().rstrip("/") != url.rstrip("/"):
+            return
+        try:
+            visible = page.locator(ROW_SELECTORS[host]).filter(visible=True).evaluate_all(EXTRACT, host)
+        except BrowserError:
+            return
+        found = {row["url"]: row for row in result.get("rows", [])}
+        for row in visible:
+            if row["url"].startswith(url.rstrip("/") + "/"):
+                found[row["url"]] = row
+        if found:
+            result.setdefault("at", datetime.now(timezone.utc).isoformat())
+            result["rows"] = list(found.values())
+
     def check_response(response):
         if urlsplit(response.url).hostname == host and response.status in (403, 429):
             parsed = urlsplit(response.url)
@@ -60,6 +78,8 @@ def collect(page, url, timeout, pause, result):
         if page.get_by_text("Verify you are human", exact=False).count():
             raise PermissionError("Human verification")
         if denied:
+            if host == "winline.kz" and result["access_response"]["resource_type"] == "fetch":
+                save_visible_winline_rows()
             raise PermissionError("HTTP 403")
 
     stage = "navigation"
