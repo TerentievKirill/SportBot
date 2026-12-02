@@ -62,21 +62,50 @@ def collect(page, url, timeout, pause, result):
             result.setdefault("at", datetime.now(timezone.utc).isoformat())
             result["rows"] = list(found.values())
 
+    pending_app_events = []
+
+    def record_denial(detail):
+        denied.append(detail["status"])
+        if "access_response" not in result or detail["status"] == 429:
+            result["access_response"] = detail
+
     def check_response(response):
         if urlsplit(response.url).hostname == host and response.status in (403, 429):
             parsed = urlsplit(response.url)
-            denied.append(response.status)
-            if "access_response" not in result or response.status == 429:
-                result["access_response"] = {
-                    "status": response.status, "path": parsed.path,
-                    "resource_type": response.request.resource_type,
-                }
+            detail = {
+                "status": response.status, "path": parsed.path,
+                "resource_type": response.request.resource_type,
+            }
+            # A clean, ordinary browser also receives INVALID_TOKEN from this
+            # background POST while the public line is available. Do not retry
+            # or modify that request; classify its response separately.
+            if (host == "winline.kz" and response.status == 403
+                    and parsed.path == "/api/init/app-event"
+                    and response.request.resource_type == "fetch"
+                    and response.request.method == "POST"):
+                pending_app_events.append((response, detail))
+            else:
+                record_denial(detail)
 
     def check_access():
         if 429 in denied:
             raise PermissionError("HTTP 429")
         if page.get_by_text("Verify you are human", exact=False).count():
             raise PermissionError("Human verification")
+        while pending_app_events:
+            response, detail = pending_app_events.pop(0)
+            try:
+                body = response.json()
+            except (BrowserError, ValueError):
+                body = None
+            if isinstance(body, dict) and body.get("error") == "INVALID_TOKEN":
+                detail["error"] = "INVALID_TOKEN"
+                result.setdefault("background_warnings", []).append(detail)
+                logging.warning("Winline background app-event returned INVALID_TOKEN: %s", detail)
+            else:
+                record_denial(detail)
+        if 429 in denied:
+            raise PermissionError("HTTP 429")
         if denied:
             if host == "winline.kz" and result["access_response"]["resource_type"] == "fetch":
                 save_visible_winline_rows()
