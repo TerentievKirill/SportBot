@@ -84,7 +84,9 @@ py -3.12 -m venv .venv
 
 ## Периодический сбор
 
-Механизм доступа, покрытие и статус нормализации описаны в [отчёте](reports/periodic-assessment.md). После установки Playwright и Chromium запустите в PowerShell:
+Механизм доступа, покрытие и статус нормализации описаны в [отчёте](reports/periodic-assessment.md). Из каталога `experiments/bookmakers` запустите `python periodic.py`. Если в конфигурации нет разрешённых источников, команда сама импортирует один сохранённый матч от трёх букмекеров из `fixtures/offline-example.json`. Для этого достаточно Python 3.12. В журнале и отчёте этот запуск помечается как `offline`, время наблюдения берётся из архива.
+
+Для живого сбора установите Playwright и Chromium. Команды в PowerShell:
 
 ```powershell
 .\.venv\Scripts\python.exe periodic.py

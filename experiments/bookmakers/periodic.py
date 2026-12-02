@@ -421,7 +421,11 @@ def main():
         except (OSError, ValueError) as exc:
             parser.error(f"Invalid sources.toml: {exc}")
         if not any(statuses[urlsplit(url).hostname] == "enabled" for url in queue):
-            parser.error("No authorized sources enabled in sources.toml. Use --input for offline import.")
+            if args.every_30_minutes:
+                parser.error("Scheduled collection requires an authorized source in sources.toml. "
+                             "Run periodic.py without arguments for a bundled offline example.")
+            print("No authorized sources enabled. Running one offline example from the repository.")
+            args.input = ROOT / "fixtures" / "offline-example.json"
     data=ROOT/"data"
     data.mkdir(exist_ok=True)
     with closing(sqlite3.connect(data/"periodic-lock.sqlite3",timeout=0)) as lock:
