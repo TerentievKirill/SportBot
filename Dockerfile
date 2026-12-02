@@ -6,7 +6,10 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY experiments/bookmakers/requirements.txt /tmp/bookmaker-requirements.txt
-RUN pip install --no-cache-dir -r /tmp/bookmaker-requirements.txt tzdata \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r /tmp/bookmaker-requirements.txt tzdata \
     && python -m playwright install --with-deps chromium \
     && chmod -R a+rX /opt/playwright
 
