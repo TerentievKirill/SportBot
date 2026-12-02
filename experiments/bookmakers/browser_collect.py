@@ -47,11 +47,18 @@ def collect(page, url, timeout, pause, result):
         if urlsplit(response.url).hostname == host and response.status in (403, 429):
             denied.append(response.status)
 
+    def check_access():
+        if 429 in denied:
+            raise PermissionError("HTTP 429")
+        if page.get_by_text("Verify you are human", exact=False).count():
+            raise PermissionError("Human verification")
+        if denied:
+            raise PermissionError("HTTP 403")
+
     page.on("response", check_response)
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=timeout)
-        if denied:
-            raise PermissionError(f"HTTP {denied[0]}")
+        check_access()
         rows = page.locator(ROW_SELECTORS[host])
         ready = rows.first
         if host == "1xbet.kz":
@@ -60,10 +67,7 @@ def collect(page, url, timeout, pause, result):
         found = {}
         result.update(at=datetime.now(timezone.utc).isoformat(), rows=[])
         for _ in range(35):
-            if denied:
-                raise PermissionError(f"HTTP {denied[0]}")
-            if page.get_by_text("Verify you are human", exact=False).count():
-                raise PermissionError("Human verification")
+            check_access()
             for row in rows.evaluate_all(EXTRACT, host):
                 if row["url"].startswith(url.rstrip("/") + "/"):
                     found[row["url"]] = row
@@ -95,10 +99,10 @@ def collect(page, url, timeout, pause, result):
                     break
         else:
             result["status"] = "scroll_limit"
+        check_access()
         result.setdefault("status", "captured" if found else "no_prematch_rows")
     except BrowserTimeout:
-        if denied:
-            raise PermissionError(f"HTTP {denied[0]}") from None
+        check_access()
         result["status"] = "timeout"
     finally:
         result["elapsed_seconds"] = round(monotonic() - started, 3)

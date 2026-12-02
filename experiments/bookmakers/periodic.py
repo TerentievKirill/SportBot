@@ -21,6 +21,7 @@ from replay import normalize, olimp_start, calendar_day
 
 ROOT = Path(__file__).resolve().parent
 HOSTS = {"olimpbet.kz": "Olimpbet", "1xbet.kz": "1xBet", "winline.kz": "Winline"}
+FORBIDDEN_RETRY_SECONDS = 60
 BLOCKED = {"access_restricted", "robots_disallowed"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -242,6 +243,7 @@ def collect_source(host, urls, directory, headed):
     started = monotonic()
     pages = {}
     terminal_status = None
+    retried_forbidden = False
     checkpoint = directory / f"pages-{host}.json"
     logging.info("source start run=%s source=%s pages=%d", directory.name, host, len(urls))
     try:
@@ -252,7 +254,27 @@ def collect_source(host, urls, directory, headed):
                 for index, url in enumerate(urls):
                     entry = pages[url] = {"rows": []}
                     try:
-                        collect(page, url, 15000, 1200, entry)
+                        try:
+                            collect(page, url, 15000, 1200, entry)
+                        except PermissionError as exc:
+                            if str(exc) != "HTTP 403" or retried_forbidden:
+                                raise
+                            retried_forbidden = True
+                            entry.update(status="access_restricted", error=str(exc), retried_http_403=True)
+                            save_json(checkpoint, pages)
+                            logging.warning(
+                                "page retry run=%s source=%s error=HTTP 403 wait_seconds=%d url=%s",
+                                directory.name, host, FORBIDDEN_RETRY_SECONDS, url,
+                            )
+                            retry = {"rows": [], "retried_http_403": True}
+                            try:
+                                sleep(FORBIDDEN_RETRY_SECONDS)
+                                collect(page, url, 15000, 1200, retry)
+                            except Error as retry_error:
+                                raise PermissionError(f"HTTP 403; retry failed: {type(retry_error).__name__}") from None
+                            if retry.get("status") == "timeout":
+                                raise PermissionError("HTTP 403; retry timed out")
+                            entry = pages[url] = retry
                     except PermissionError as exc:
                         terminal_status = "access_restricted"
                         entry.update(status=terminal_status, error=str(exc))
@@ -360,7 +382,8 @@ def cycle(db, args, queue, statuses, scheduled):
         report["pages"] = {u: {"status": p.get("status","recorded"),
                                "rows": len(p.get("rows",[])),
                                "duration_seconds": p.get("elapsed_seconds"),
-                               "error": p.get("error")} for u,p in pages.items()}
+                               "error": p.get("error"),
+                               "retried_http_403": p.get("retried_http_403", False)} for u,p in pages.items()}
         report["markets_by_sport"] = {
             sport: dict(Counter(m["market"] for r in rows if r["sport"]==sport for m in r["markets"]))
             for sport in sorted({r["sport"] for r in rows if r["sport"]})
