@@ -1,25 +1,21 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
 WORKDIR /app
+COPY experiments/bookmakers/requirements.txt /tmp/bookmaker-requirements.txt
+RUN pip install --no-cache-dir -r /tmp/bookmaker-requirements.txt tzdata \
+    && python -m playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/playwright
 
-# The collectors use the standard library; Groq is required for AI experiments.
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY scripts/ ./scripts/
-COPY config/ ./config/
-
-# All persistent data is mounted from the host at runtime.
-RUN mkdir -p /app/data /app/outputs \
-    && groupadd --system --gid 10001 sportbot \
-    && useradd --system --uid 10001 --gid sportbot --home-dir /app sportbot \
+COPY bookmaker_bot.py /app/
+COPY experiments/bookmakers/periodic.py experiments/bookmakers/browser_collect.py experiments/bookmakers/replay.py experiments/bookmakers/collect_olimpbet.py experiments/bookmakers/collect_1xbet.py experiments/bookmakers/collect_winline.py /app/experiments/bookmakers/
+COPY experiments/bookmakers/fixtures/periodic-pages.json experiments/bookmakers/fixtures/periodic-leagues.json experiments/bookmakers/fixtures/experiment-snapshot.json.gz /app/experiments/bookmakers/fixtures/
+RUN groupadd --system --gid 10001 sportbot \
+    && useradd --system --uid 10001 --gid sportbot --create-home sportbot \
+    && mkdir -p /app/experiments/bookmakers/data /app/experiments/bookmakers/outputs \
     && chown -R sportbot:sportbot /app
-
 USER sportbot
-
-# One-shot CLI container; choose another command via `docker compose run`.
-CMD ["python", "scripts/catalog.py", "stats"]
+CMD ["python", "bookmaker_bot.py"]
