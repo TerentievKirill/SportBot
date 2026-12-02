@@ -87,13 +87,13 @@ py -3.12 -m venv .venv
 Механизм доступа, покрытие и статус нормализации описаны в [отчёте](reports/periodic-assessment.md). После установки Playwright и Chromium запустите в PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe periodic.py --permission data/permissions.json
-.\.venv\Scripts\python.exe periodic.py --permission data/permissions.json --every-30-minutes
+.\.venv\Scripts\python.exe periodic.py
+.\.venv\Scripts\python.exe periodic.py --every-30-minutes
 ```
 
-На Windows создайте локальный файл командой `Copy-Item data/permissions.example.json data/permissions.json`. На Linux используйте `cp data/permissions.example.json data/permissions.json`. Пустые значения оставляют источники отключёнными.
+Перед первым живым запуском скопируйте `sources.example.toml` в `sources.toml` рядом с `periodic.py`. Для каждого источника, у которого подтверждён автоматизированный доступ, укажите `enabled = true` и в `permission` впишите ссылку на документированное разрешение или идентификатор согласования. Файл `sources.toml` исключён из Git. Прежний `data/permissions.json` больше не читается.
 
-`data/permissions.json` — локальный JSON-словарь, где ключом служит домен из `olimpbet.kz`, `1xbet.kz`, `winline.kz`, а значением — ссылка на документированное разрешение или идентификатор согласования. Указывайте только источники с установленным основанием. Без него используйте офлайн-режим: `periodic.py --input <JSON, сохранённый browser_collect.py>`.
+Выключенные источники и источники без подтверждения пропускаются и отмечаются в отчёте. Для импорта сохранённых наблюдений без браузера и сетевых запросов запустите `python periodic.py --input path/to/saved-pages.json`. Офлайн-импорт доступен и без `sources.toml`.
 
 По умолчанию до трёх разрешённых источников собираются одновременно. У каждого свой Chromium с одним контекстом и одной вкладкой. Страницы одного источника открываются последовательно с паузами. Для последовательного замера добавьте `--parallel-sources 1`, для двух источников одновременно — `--parallel-sources 2`. Нормализация и запись в SQLite выполняются в основном потоке после обхода. При ограничении доступа обход этого сайта прекращается, остальные источники завершают текущий цикл. После сохранения результатов процесс завершается с кодом 2.
 

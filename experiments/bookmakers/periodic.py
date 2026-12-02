@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import re
 import sqlite3
+import tomllib
 from time import gmtime, monotonic, sleep
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -287,16 +288,41 @@ def collect_source(host, urls, directory, headed):
     return pages, elapsed
 
 
-def live_pages(queue, permission, directory, headed, parallel_sources):
+def source_statuses(path):
+    if not path.exists():
+        return dict.fromkeys(HOSTS, "source_disabled")
+    with path.open("rb") as stream:
+        sources = tomllib.load(stream).get("sources", {})
+    if not isinstance(sources, dict) or sources.keys() - HOSTS.keys():
+        raise ValueError("Expected [sources] with known bookmaker domains")
+
+    statuses = {}
+    for host in HOSTS:
+        settings = sources.get(host, {})
+        if not isinstance(settings, dict):
+            raise ValueError(f"Expected a configuration table for {host}")
+        enabled = settings.get("enabled", False)
+        permission = settings.get("permission", "")
+        if not isinstance(enabled, bool) or not isinstance(permission, str):
+            raise ValueError(f"Expected boolean enabled and string permission for {host}")
+        if not enabled:
+            statuses[host] = "source_disabled"
+        elif not permission.strip():
+            statuses[host] = "permission_unconfirmed"
+        else:
+            statuses[host] = "enabled"
+    return statuses
+
+
+def live_pages(queue, statuses, directory, headed, parallel_sources):
     by_host = defaultdict(list)
     result = {}
     for url in dict.fromkeys(queue):
         host = urlsplit(url).hostname
-        reference = permission.get(host)
-        if isinstance(reference, str) and reference.strip():
+        if statuses[host] == "enabled":
             by_host[host].append(url)
         else:
-            result[url] = {"rows": [], "status": "permission_unconfirmed"}
+            result[url] = {"rows": [], "status": statuses[host]}
             log_page(directory.name, host, url, result[url])
 
     durations = {}
@@ -315,7 +341,7 @@ def live_pages(queue, permission, directory, headed, parallel_sources):
     return result, durations
 
 
-def cycle(db, args, queue, permission, scheduled):
+def cycle(db, args, queue, statuses, scheduled):
     run_id, started, clock = str(uuid4()), utc(), monotonic()
     directory=args.output/run_id
     directory.mkdir(parents=True)
@@ -329,7 +355,7 @@ def cycle(db, args, queue, permission, scheduled):
         if args.input:
             pages = json.loads(args.input.read_text(encoding="utf-8"))
         else:
-            pages, durations = live_pages(queue, permission, directory, args.headed, args.parallel_sources)
+            pages, durations = live_pages(queue, statuses, directory, args.headed, args.parallel_sources)
             report["source_duration_seconds"] = durations
             report["parallel_sources"] = args.parallel_sources
         _,_,_,leagues,catalog=seeds()
@@ -376,7 +402,6 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pages",type=Path,default=ROOT/"fixtures/periodic-pages.json")
     parser.add_argument("--input",type=Path,help="Import already captured observations without network")
-    parser.add_argument("--permission",type=Path,help="JSON host → documented authorization reference")
     parser.add_argument("--output",type=Path,default=ROOT/"outputs/periodic")
     parser.add_argument("--headed",action="store_true")
     parser.add_argument("--parallel-sources", type=int, choices=(1, 2, 3), default=3,
@@ -389,9 +414,14 @@ def main():
         prefix = {"olimpbet.kz": "/line/", "1xbet.kz": "/ru/line/", "winline.kz": "/sport/"}
         if parsed.scheme!="https" or parsed.netloc not in HOSTS or parsed.query or parsed.fragment or not parsed.path.startswith(prefix.get(parsed.netloc,"/invalid/")):
             parser.error(f"Unexpected or non-public URL: {url}")
-    permission=json.loads(args.permission.read_text(encoding="utf-8")) if args.permission else {}
-    if not args.input and not any(isinstance(v,str) and v.strip() and h in HOSTS for h,v in permission.items()):
-        parser.error("Live collection requires documented permission. Use --input for saved observations.")
+    statuses = {}
+    if not args.input:
+        try:
+            statuses = source_statuses(ROOT / "sources.toml")
+        except (OSError, ValueError) as exc:
+            parser.error(f"Invalid sources.toml: {exc}")
+        if not any(statuses[urlsplit(url).hostname] == "enabled" for url in queue):
+            parser.error("No authorized sources enabled in sources.toml. Use --input for offline import.")
     data=ROOT/"data"
     data.mkdir(exist_ok=True)
     with closing(sqlite3.connect(data/"periodic-lock.sqlite3",timeout=0)) as lock:
@@ -406,7 +436,7 @@ def main():
             next_tick=monotonic()
             scheduled_at=datetime.now(timezone.utc)
             while True:
-                blocked=cycle(db,args,queue,permission,scheduled_at.isoformat())
+                blocked=cycle(db,args,queue,statuses,scheduled_at.isoformat())
                 if blocked:
                     logging.warning("Collector stopped after source access restriction")
                     return 2

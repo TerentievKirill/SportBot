@@ -1,0 +1,11 @@
+[sources."olimpbet.kz"]
+enabled = false
+permission = ""
+
+[sources."1xbet.kz"]
+enabled = false
+permission = ""
+
+[sources."winline.kz"]
+enabled = false
+permission = ""
