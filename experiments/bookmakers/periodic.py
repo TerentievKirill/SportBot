@@ -357,7 +357,7 @@ def live_pages(queue, statuses, directory, headed, parallel_sources):
     return result, durations
 
 
-def cycle(db, args, queue, statuses, scheduled):
+def cycle(db, args, queue, statuses):
     run_id, started, clock = str(uuid4()), utc(), monotonic()
     directory=args.output/run_id
     directory.mkdir(parents=True)
@@ -365,8 +365,8 @@ def cycle(db, args, queue, statuses, scheduled):
         db.execute("INSERT INTO runs(id,started_utc) VALUES (?,?)",(run_id,started))
     pages={}
     source="offline" if args.input else "live"
-    report={"run_id":run_id,"mode":source,"started_utc":started,"scheduled_utc":scheduled}
-    logging.info("cycle start run=%s mode=%s scheduled=%s", run_id, source, scheduled)
+    report={"run_id":run_id,"mode":source,"started_utc":started}
+    logging.info("cycle start run=%s mode=%s", run_id, source)
     try:
         if args.input:
             pages = json.loads(args.input.read_text(encoding="utf-8"))
@@ -423,7 +423,6 @@ def main():
     parser.add_argument("--headed",action="store_true")
     parser.add_argument("--parallel-sources", type=int, choices=(1, 2, 3), default=3,
                         help="Maximum number of concurrent bookmaker browsers (default: 3)")
-    parser.add_argument("--every-30-minutes",action="store_true")
     args=parser.parse_args()
     queue=json.loads(args.pages.read_text(encoding="utf-8"))
     for url in queue:
@@ -438,11 +437,8 @@ def main():
         except (OSError, ValueError) as exc:
             parser.error(f"Invalid sources.toml: {exc}")
         if not any(statuses[urlsplit(url).hostname] == "enabled" for url in queue):
-            if args.every_30_minutes:
-                parser.error("Для сбора по расписанию включите нужный источник в sources.toml: enabled = true. "
-                             "Без источников python periodic.py запускает офлайн-пример.")
-            print("Источники выключены. Запускается один офлайн-пример из репозитория.")
-            args.input = ROOT / "fixtures" / "offline-example.json"
+            parser.error("Источники выключены. Включите нужный источник в sources.toml "
+                         "или запустите офлайн-пример с --input fixtures/offline-example.json.")
     data=ROOT/"data"
     data.mkdir(exist_ok=True)
     with closing(sqlite3.connect(data/"periodic-lock.sqlite3",timeout=0)) as lock:
@@ -454,22 +450,10 @@ def main():
         with closing(sqlite3.connect(data/"periodic.sqlite3")) as db:
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript(SCHEMA)
-            next_tick=monotonic()
-            scheduled_at=datetime.now(timezone.utc)
-            while True:
-                blocked=cycle(db,args,queue,statuses,scheduled_at.isoformat())
-                if blocked:
-                    logging.warning("Collector stopped after source access restriction")
-                    return 2
-                if not args.every_30_minutes:
-                    return 0
-                next_tick+=1800
-                scheduled_at+=timedelta(minutes=30)
-                while next_tick<=monotonic():
-                    logging.warning("Skipped overlapping slot scheduled=%s", scheduled_at.isoformat())
-                    next_tick+=1800
-                    scheduled_at+=timedelta(minutes=30)
-                sleep(max(0,next_tick-monotonic()))
+            if cycle(db, args, queue, statuses):
+                logging.warning("Collector stopped after source access restriction")
+                return 2
+    return 0
 
 
 if __name__=="__main__":
