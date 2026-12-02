@@ -1,63 +1,37 @@
 services:
-  sportbot:
-    build:
-      context: .
-    image: sportbot:local
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data
-      - ./outputs:/app/outputs
-    working_dir: /app
+  collector:
+    build: .
+    image: sportbot:bookmaker-demo
     init: true
+    shm_size: 512m
+    volumes:
+      - ./data/bookmaker-demo:/app/experiments/bookmakers/data
+      - ./outputs/bookmaker-demo:/app/experiments/bookmakers/outputs
+      - type: bind
+        source: ./experiments/bookmakers/sources.toml
+        target: /app/experiments/bookmakers/sources.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    working_dir: /app/experiments/bookmakers
+    command:
+      - sh
+      - -c
+      - |
+        rc=0
+        for script in collect_olimpbet.py collect_1xbet.py collect_winline.py; do
+          python "$$script" || rc=1
+        done
+        exit "$$rc"
     restart: "no"
 
   bot:
-    build:
-      context: .
-    image: sportbot:local
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data
-      - ./outputs:/app/outputs
-    working_dir: /app
+    build: .
+    image: sportbot:bookmaker-demo
     init: true
-    command: ["python", "scripts/telegram_bot.py"]
-    depends_on:
-      - news-updater
-      - schedule-updater
-    restart: unless-stopped
-
-  news-updater:
-    image: sportbot:local
-    build:
-      context: .
-    env_file:
-      - .env
     environment:
-      SPORTBOT_TIMEZONE: ${SPORTBOT_TIMEZONE:-Asia/Almaty}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN in .env}
     volumes:
-      - ./data:/app/data
-      - ./outputs:/app/outputs
-    working_dir: /app
-    init: true
-    command: ["python", "scripts/auto_update.py", "news"]
-    restart: unless-stopped
-
-  schedule-updater:
-    image: sportbot:local
-    build:
-      context: .
-    env_file:
-      - .env
-    environment:
-      SPORTBOT_TIMEZONE: ${SPORTBOT_TIMEZONE:-Asia/Almaty}
-      SPORTBOT_SCHEDULE_TIMES: ${SPORTBOT_SCHEDULE_TIMES:-07:00,19:00}
-    volumes:
-      - ./data:/app/data
-      - ./outputs:/app/outputs
-    working_dir: /app
-    init: true
-    command: ["python", "scripts/auto_update.py", "schedules"]
+      - ./data/bookmaker-demo:/app/experiments/bookmakers/data:ro
+    command: ["python", "bookmaker_bot.py"]
     restart: unless-stopped
