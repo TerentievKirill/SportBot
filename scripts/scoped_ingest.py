@@ -1,8 +1,6 @@
 """Clean first-pass import: requested competitions only, verified match IDs.
 
-No HTTP, no fuzzy global team joins and no repair of legacy rows. A provider
-match is cross-linked only when its league, kickoff and *both ordered sides*
-uniquely agree with a different provider's existing event.
+No HTTP. Team identities are resolved within sport, gender and competition.
 """
 from __future__ import annotations
 
@@ -74,11 +72,97 @@ def _gender_for_party(scope: Scope, name: str) -> str:
     return scope.gender if scope.gender != "unknown" else annotated
 
 
-def _participant(db: sqlite3.Connection, *, scope: Scope, provider: str,
+
+# Explicit spelling equivalents. Always scoped by sport, gender, competition.
+_ALIAS_GROUPS = {
+ "football": [("AFC Bournemouth","Bournemouth"),("Bayern Munich","Bayern München"),
+ ("Leeds United","Leeds"),("Newcastle United","Newcastle"),("Coventry City","Coventry"),
+ ("Ipswich Town","Ipswich"),("Brighton & Hove Albion","Brighton")],
+ "hockey": [("Barys Astana","Barys"),("Lada","Lada Togliatti"),
+ ("Tractor Chelyabinsk","Traktor Chelyabinsk"),("Bars Kazan","Ak Bars Kazan"),
+ ("Salavat Ufa","Salavat Yulaev Ufa"),("Yekaterinburg","Avtomobilist Yekaterinburg"),
+ ("Admiral Vladivostok","Vladivostok"),("Amur Khabarovsk","Khabarovsk"),
+ ("Torpedo Nizhny Novgorod","Nizhny Novgorod"),("Severstal Cherepovets","Cherepovets"),
+ ("Neftekhimik Nizhnekamsk","Niznekamsk")],
+ "basketball": [("LA Clippers","Los Angeles Clippers"),("Anadolu Efes Istanbul","Anadolu Efes"),
+ ("Dubai Basketball","BC Dubai"),("Napoli Basketball","Napoli Basket"),
+ ("WKS Slask Wroclaw","Śląsk Wrocław"),("Bahcesehir Koleji Istanbul","Bahçeşehir Koleji"),
+ ("Baglietto Derthona Tortona","Bertram Derthona Tortona"),
+ ("LDLC ASVEL Villeurbanne","LDLC ASVEL Lyon-Villeurbanne"),
+ ("Maccabi Rapyd Tel Aviv","Maccabi Tel Aviv"),("Partizan Mozzart Bet Belgrade","KK Partizan Mozzart Bet"),
+ ("ROMA BASKETBALL","BC Roma"),("Skyliners Frankfurt","Fraport Skyliners Frankfurt")],
+ "volleyball": [("Vasas W","Vasas Óbuda")],
+}
+_ALIASES = {(sport,identity_parts(alias,"unknown")[0]):identity_parts(group[0],"unknown")[0]
+            for sport,groups in _ALIAS_GROUPS.items() for group in groups for alias in group}
+
+def team_key(sport, name, gender):
+    stem, division, _ = identity_parts(name, gender)
+    if division != "main" or not stem or stem in {"tbd","tba","unknown","winner","loser","to be determined"}:
+        return None
+    return _ALIASES.get((sport,stem),stem)
+
+def team_candidates(db, sport, gender, comp_id, name):
+    key = team_key(sport,name,gender)
+    if key is None:
+        return []
+    rows = db.execute("""
+        SELECT DISTINCT t.* FROM teams t JOIN match_participants p ON p.team_id=t.id
+        JOIN canonical_matches m ON m.id=p.match_id
+        WHERE t.sport=? AND t.gender=? AND m.competition_id=?
+    """,(sport,gender,comp_id)).fetchall()
+    return [r for r in rows if team_key(sport,r["name"],r["gender"])==key]
+
+def preferred_team(db, rows):
+    return min(rows,key=lambda r: (not bool(db.execute(
+        "SELECT 1 FROM team_external_ids WHERE team_id=? AND provider='api-sports'",
+        (r["id"],)).fetchone()),r["id"]))
+
+def safe_merge_team(db, keep_id, remove_id):
+    if keep_id==remove_id:
+        return
+    a,b=[db.execute("SELECT * FROM teams WHERE id=?",(i,)).fetchone() for i in (keep_id,remove_id)]
+    if not a or not b or a["sport"]!=b["sport"] or a["gender"]!=b["gender"]:
+        raise ValueError("incompatible team identities")
+    if a["country"] and b["country"] and country_key(a["country"])!=country_key(b["country"]):
+        raise ValueError("different team countries")
+    if db.execute("""SELECT 1 FROM match_participants a JOIN match_participants b
+        ON a.match_id=b.match_id WHERE a.team_id=? AND b.team_id=? LIMIT 1""",
+        (keep_id,remove_id)).fetchone():
+        raise ValueError("teams have played one another")
+    merge_teams(db,keep_id,remove_id)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sportsapi_schedule_checks_v2'").fetchone():
+        db.execute("""UPDATE OR IGNORE sportsapi_schedule_checks_v2 SET entity_id=?
+                      WHERE entity_kind='team' AND entity_id=?""",(keep_id,remove_id))
+        db.execute("DELETE FROM sportsapi_schedule_checks_v2 WHERE entity_kind='team' AND entity_id=?",(remove_id,))
+
+def merge_fixture_records(db, keep_id, remove_id):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='odds_events'").fetchone():
+        db.execute("UPDATE odds_events SET match_id=? WHERE match_id=?",(keep_id,remove_id))
+    merge_matches(db,keep_id,remove_id)
+
+
+def _participant(db: sqlite3.Connection, *, scope: Scope, comp_id: int, provider: str,
                  external_id: str | int, name: str, tennis: bool) -> int:
     gender = _gender_for_party(scope,name) if not tennis else scope.gender
     resolver = resolve_player if tennis else resolve_team
-    id_ = resolver(db,scope.sport,provider,external_id,name,gender=gender)
+    id_ = None
+    if not tennis:
+        current_id = db.execute("""SELECT team_id FROM team_external_ids
+            WHERE provider=? AND sport=? AND external_id=?""",
+            (provider,scope.sport,str(external_id))).fetchone()
+        if current_id:
+            id_ = int(current_id[0])
+        else:
+            candidates = team_candidates(db,scope.sport,gender,comp_id,name)
+            if len(candidates)>1:
+                raise ValueError("ambiguous existing team identity: "+name)
+            if candidates:
+                id_ = int(candidates[0]["id"])
+                db.execute("""INSERT INTO team_external_ids(team_id,provider,sport,external_id)
+                    VALUES(?,?,?,?)""",(id_,provider,scope.sport,str(external_id)))
+    if id_ is None:
+        id_ = resolver(db,scope.sport,provider,external_id,name,gender=gender)
     if id_ is None:
         raise ValueError("Missing participant provider ID")
     table, mapping, fk = (("players","player_external_ids","player_id") if tennis else
@@ -141,8 +225,10 @@ def _link_unique_match(db: sqlite3.Connection, match_id: int, provider: str,
         if sport == "tennis":
             merge_players(db,int(old["id"]),int(new["id"]))
         else:
-            merge_teams(db,int(old["id"]),int(new["id"]))
-    merge_matches(db,old_id,match_id)
+            keep = preferred_team(db,[old,new])
+            remove = new if keep["id"]==old["id"] else old
+            safe_merge_team(db,int(keep["id"]),int(remove["id"]))
+    merge_fixture_records(db,old_id,match_id)
     return old_id
 
 
@@ -165,12 +251,14 @@ def import_target_fixture(db: sqlite3.Connection, **fixture) -> ImportResult:
     db.execute("SAVEPOINT scoped_match")
     try:
         comp_id = _competition(db,scope,fixture["provider"],fixture.get("league_id"))
-        home = _participant(db,scope=scope,provider=fixture["provider"],
+        home = _participant(db,scope=scope,comp_id=comp_id,provider=fixture["provider"],
                             external_id=fixture["home_id"],name=str(fixture["home_name"]),
                             tennis=sport=="tennis")
-        away = _participant(db,scope=scope,provider=fixture["provider"],
+        away = _participant(db,scope=scope,comp_id=comp_id,provider=fixture["provider"],
                             external_id=fixture["away_id"],name=str(fixture["away_name"]),
                             tennis=sport=="tennis")
+        if home == away:
+            raise ValueError("same canonical participant on both sides")
         existing = db.execute("""
             SELECT m.competition_id FROM canonical_matches m
             JOIN match_external_ids x ON x.match_id=m.id
