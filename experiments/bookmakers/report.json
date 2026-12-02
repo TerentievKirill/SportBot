@@ -1,0 +1,27 @@
+{
+  "checked_on": "2026-12-02",
+  "status": "blocked_during_access_and_terms_check",
+  "availability": [
+    {"url": "https://olimpbet.kz/", "http_status": 200, "scope": "initial HTML only"},
+    {"url": "https://olimpbet.kz/robots.txt", "http_status": 200, "scope": "allows /line, disallows /api/ and other internal routes"},
+    {"url": "https://live.olimpbet.kz/public/rules/rules_netbet_2024.01.09_L0.pdf", "http_status": 403, "scope": "publicly indexed rules PDF, direct request from Cloud"}
+  ],
+  "automation_terms": "not verified; robots.txt is a crawl directive",
+  "browser_runs": 0,
+  "competitions_found": null,
+  "matches_found": null,
+  "cards_processed": 0,
+  "teams_found": null,
+  "markets_by_match": {},
+  "odds_collected": 0,
+  "schedule_seconds": null,
+  "card_seconds": null,
+  "crawl_seconds": null,
+  "error_count": 1,
+  "errors": ["HTTP 403 retrieving the indexed rules PDF"],
+  "repeat_browser_run": null,
+  "live_duplicates_checked": false,
+  "screenshots": [],
+  "real_data_samples": [],
+  "fallback": "offline JSON import into SQLite"
+}
