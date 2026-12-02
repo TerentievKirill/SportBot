@@ -119,9 +119,11 @@ class Api:
         self.used = 0
         self.last_call = 0.0
         self.blocked = False
+        self.last_http_status = None
 
     def get(self, sport: str, endpoint: str, params: dict | None = None,
             ttl_hours: float = 20) -> dict | None:
+        self.last_http_status = None
         params = params or {}
         key = json.dumps(params, sort_keys=True, separators=(",", ":"))
         row = self.db.execute("""
@@ -179,6 +181,7 @@ class Api:
             self.db.commit()
             return payload
         except urllib.error.HTTPError as exc:
+            self.last_http_status = exc.code
             if exc.code in (401,403,429):
                 self.blocked = True
             print("  HTTP " + str(exc.code) + " " + str(exc.reason))
