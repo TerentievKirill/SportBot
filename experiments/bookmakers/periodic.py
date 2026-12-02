@@ -242,7 +242,7 @@ def log_page(run_id, source, url, entry):
         run_id, source, status, len(entry.get("rows", [])), entry.get("elapsed_seconds"),
         entry.get("error"), url,
     )
-    for key in ("access_response", "retry_access_response", "diagnostic"):
+    for key in ("access_response", "retry_access_response", "diagnostic", "background_warnings"):
         if key in entry:
             logging.warning("page detail run=%s source=%s url=%s %s=%s", run_id, source, url, key, entry[key])
 
@@ -405,6 +405,7 @@ def cycle(db, args, queue, statuses, host=None):
                                "diagnostic": p.get("diagnostic"),
                                "access_response": p.get("access_response"),
                                "retry_access_response": p.get("retry_access_response"),
+                               "background_warnings": p.get("background_warnings", []),
                                "retried_http_403": p.get("retried_http_403", False)} for u,p in pages.items()}
         report["markets_by_sport"] = {
             sport: dict(Counter(m["market"] for r in rows if r["sport"]==sport for m in r["markets"]))
