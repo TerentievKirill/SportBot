@@ -1,0 +1,54 @@
+[
+  {
+    "url": "https://olimpbet.kz/line/football-100/2/9370787",
+    "external_id": "9370787",
+    "home": "Ливерпуль",
+    "away": "Сандерленд",
+    "kickoff_raw": "Завтра, 00:30",
+    "kickoff": "2026-12-03T00:30:00",
+    "observed_at": "2026-12-02T07:14:49.139Z",
+    "odds": [
+      {
+        "market": "1X2",
+        "outcome": "П1",
+        "price": "1.29"
+      },
+      {
+        "market": "1X2",
+        "outcome": "X",
+        "price": "6.14"
+      },
+      {
+        "market": "1X2",
+        "outcome": "П2",
+        "price": "10"
+      }
+    ]
+  },
+  {
+    "url": "https://olimpbet.kz/line/football-100/2/9370787",
+    "external_id": "9370787",
+    "home": "Ливерпуль",
+    "away": "Сандерленд",
+    "kickoff_raw": "Завтра, 00:30",
+    "kickoff": "2026-12-03T00:30:00",
+    "observed_at": "2026-12-02T07:22:31.503Z",
+    "odds": [
+      {
+        "market": "1X2",
+        "outcome": "П1",
+        "price": "1.29"
+      },
+      {
+        "market": "1X2",
+        "outcome": "X",
+        "price": "6.14"
+      },
+      {
+        "market": "1X2",
+        "outcome": "П2",
+        "price": "10"
+      }
+    ]
+  }
+]

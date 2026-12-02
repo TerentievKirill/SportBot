@@ -1,0 +1,146 @@
+"""Collect public prematch league pages using one visible Chromium tab."""
+import argparse
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from time import monotonic
+from urllib.parse import urlsplit
+
+from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
+
+ROOT = Path(__file__).resolve().parent
+ROW_SELECTORS = {
+    "olimpbet.kz": 'tr[data-testid^="line-events-event-row-"]',
+    "1xbet.kz": "main li.dashboard-game",
+    "winline.kz": 'a.competitor-names[href*="/match/"]',
+}
+EXTRACT = r"""(elements, host) => elements.map(el => {
+    const text = (node, selector) => node.querySelector(selector)?.innerText.trim() ?? null;
+    if (host === 'olimpbet.kz') {
+        const link = el.querySelector('a[data-testid^="line-events-event-competitors-"]');
+        return {url: link?.href, cells: [...el.cells].map(cell => cell.innerText.trim())};
+    }
+    if (host === '1xbet.kz') {
+        return {
+            url: el.querySelector('a.dashboard-game-block__link')?.href,
+            teams: [...el.querySelectorAll('.dashboard-game-team-info__name')].map(n => n.innerText.trim()),
+            date: text(el,'.dashboard-game-info__date'), time: text(el,'.dashboard-game-info__time'),
+            odds: [...el.querySelectorAll('.dashboard-markets__market')].map(n => text(n,'.ui-market__value')),
+        };
+    }
+    const match = el.closest('.event-item');
+    const group = el.closest('.events-group-tournament,.sport-container__tournament');
+    const kickoff = match.innerText.split('\n').find(t => /^(?:(?:Сегодня|Завтра) |\d{1,2} [а-я]+ )\d{2}:\d{2}$/i.test(t));
+    if (!kickoff || !group) return {};
+    return {url: el.href, names: el.innerText.split('\n'), time: kickoff,
+        country: text(group,'[data-t="title-category"]'), league: text(group,'[data-t="title-tournament"]'),
+        odds: [...match.querySelectorAll('.outcome-button__odds')].map(x => x.innerText.trim())};
+}).filter(row => row.url)"""
+
+
+def collect(page, url, timeout, pause, result):
+    host = urlsplit(url).hostname
+    started = monotonic()
+    denied = []
+    def check_response(response):
+        if urlsplit(response.url).hostname == host and response.status in (403, 429):
+            denied.append(response.status)
+
+    page.on("response", check_response)
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+        if denied:
+            raise PermissionError(f"HTTP {denied[0]}")
+        rows = page.locator(ROW_SELECTORS[host])
+        ready = rows.first
+        if host == "1xbet.kz":
+            ready = page.locator("main li.dashboard-game .ui-market__value").first
+        ready.wait_for(state="attached", timeout=timeout)
+        found = {}
+        result.update(at=datetime.now(timezone.utc).isoformat(), rows=[])
+        for _ in range(35):
+            if denied:
+                raise PermissionError(f"HTTP {denied[0]}")
+            if page.get_by_text("Verify you are human", exact=False).count():
+                raise PermissionError("Human verification")
+            for row in rows.evaluate_all(EXTRACT, host):
+                if row["url"].startswith(url.rstrip("/") + "/"):
+                    found[row["url"]] = row
+            result["rows"] = list(found.values())
+            if host == "1xbet.kz":
+                break
+            if host == "olimpbet.kz":
+                viewport = rows.first.evaluate("""el => {
+                  for (let p=el.parentElement; p; p=p.parentElement)
+                    if (p.clientHeight > 80 && getComputedStyle(p).overflowY === 'auto') {
+                      const r=p.getBoundingClientRect();
+                      return {bottom:p.scrollTop+p.clientHeight >= p.scrollHeight-4, y:r.top+r.height/2};
+                    }
+                  return {bottom:true};
+                }""")
+                if viewport["bottom"]:
+                    break
+                links = page.locator('a[data-testid^="line-events-event-competitors-"]')
+                offset = links.evaluate_all("""(links,y) => links.map((e,i) => [i,Math.abs(e.getBoundingClientRect().top-y)])
+                  .sort((a,b)=>a[1]-b[1])[0][0]""", viewport["y"])
+                links.nth(offset).press("PageDown", timeout=timeout)
+                page.wait_for_timeout(pause)
+            else:
+                count = rows.count()
+                rows.last.press("PageDown", timeout=timeout)
+                page.wait_for_timeout(pause)
+                if rows.count() <= count:
+                    result["status"] = "no_more_rows_after_scroll"
+                    break
+        else:
+            result["status"] = "scroll_limit"
+        result.setdefault("status", "captured" if found else "no_prematch_rows")
+    except BrowserTimeout:
+        if denied:
+            raise PermissionError(f"HTTP {denied[0]}") from None
+        result["status"] = "timeout"
+    finally:
+        result["elapsed_seconds"] = round(monotonic() - started, 3)
+        page.remove_listener("response", check_response)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pages", type=Path, default=ROOT / "fixtures" / "browser-pages.json")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--pause-ms", type=int, default=1200)
+    parser.add_argument("--timeout-ms", type=int, default=15000)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    queue = json.loads(args.pages.read_text(encoding="utf-8"))
+    if any(urlsplit(url).scheme != "https" or urlsplit(url).netloc not in ROW_SELECTORS for url in queue):
+        parser.error("В очереди допустимы только HTTPS URL трёх букмекеров")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    observations = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else {}
+    with sync_playwright() as pw:
+        with pw.chromium.launch(headless=False) as browser:
+            page = browser.new_context().new_page()
+            for url in queue:
+                if observations.get(url, {}).get("status") in ("captured", "no_more_rows_after_scroll"):
+                    continue
+                result = observations[url] = {"rows": []}
+                try:
+                    collect(page, url, args.timeout_ms, args.pause_ms, result)
+                except PermissionError as exc:
+                    result.update(status="access_restricted", error=str(exc))
+                    try:
+                        page.screenshot(path=args.out.with_suffix(".png"), timeout=3000)
+                    except BrowserTimeout:
+                        logging.warning("Не удалось сохранить скриншот ограничения")
+                    break
+                finally:
+                    tmp = args.out.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(observations, ensure_ascii=False, indent=2), encoding="utf-8")
+                    tmp.replace(args.out)
+                logging.info("%s %s %s", url, result["status"], len(result["rows"]))
+                page.wait_for_timeout(args.pause_ms)
+
+
+if __name__ == "__main__":
+    main()

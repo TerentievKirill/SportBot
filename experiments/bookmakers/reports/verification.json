@@ -1,0 +1,23 @@
+{
+  "comparison_rows": 186,
+  "repeat_observations": {
+    "matches": 1,
+    "teams": 2,
+    "odds_snapshots": 2,
+    "odds": 6
+  },
+  "database": {
+    "canonical_events": 531,
+    "xbet_expanded": {
+      "linked": 287,
+      "same_displayed_start": 265,
+      "start_not_comparable": 10,
+      "different_displayed_start": 12
+    },
+    "winline_cards": {
+      "linked": 340,
+      "same_displayed_start": 332,
+      "start_not_comparable": 8
+    }
+  }
+}
