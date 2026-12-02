@@ -302,15 +302,9 @@ def source_statuses(path):
         if not isinstance(settings, dict):
             raise ValueError(f"Expected a configuration table for {host}")
         enabled = settings.get("enabled", False)
-        permission = settings.get("permission", "")
-        if not isinstance(enabled, bool) or not isinstance(permission, str):
-            raise ValueError(f"Expected boolean enabled and string permission for {host}")
-        if not enabled:
-            statuses[host] = "source_disabled"
-        elif not permission.strip():
-            statuses[host] = "permission_unconfirmed"
-        else:
-            statuses[host] = "enabled"
+        if not isinstance(enabled, bool):
+            raise ValueError(f"Expected boolean enabled for {host}")
+        statuses[host] = "enabled" if enabled else "source_disabled"
     return statuses
 
 
@@ -422,9 +416,9 @@ def main():
             parser.error(f"Invalid sources.toml: {exc}")
         if not any(statuses[urlsplit(url).hostname] == "enabled" for url in queue):
             if args.every_30_minutes:
-                parser.error("Scheduled collection requires an authorized source in sources.toml. "
-                             "Run periodic.py without arguments for a bundled offline example.")
-            print("No authorized sources enabled. Running one offline example from the repository.")
+                parser.error("Для сбора по расписанию включите нужный источник в sources.toml: enabled = true. "
+                             "Без источников python periodic.py запускает офлайн-пример.")
+            print("Источники выключены. Запускается один офлайн-пример из репозитория.")
             args.input = ROOT / "fixtures" / "offline-example.json"
     data=ROOT/"data"
     data.mkdir(exist_ok=True)
