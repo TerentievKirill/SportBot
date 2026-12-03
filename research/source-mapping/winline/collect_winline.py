@@ -1,31 +1,10 @@
-"""Winline research collector. Run only with permission for automated access.
-Uses previously obtained dictionaries; no credentials, retries or access workarounds.
-Binary schema is inferred from samples, not an official FlatBuffers schema.
-"""
-import argparse
-import collections
-import datetime as dt
-import json
-import math
 import pathlib
-import re
-import shutil
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from collector_common import main, target, doubles, write, MAPPING
+import json
 import struct
-import subprocess
-
-SPORTS = {149: 92, 167: 1000755819, 10: 88, 102: 96, 172: 65943094}
-BASE = 'https://winline.kz'
-LINE = BASE + '/cormache/sb-actual?version=3&platform=mobile&language=ru'
-DETAIL = BASE + '/sb/api/kz/actual'
-
-
-def read(p):
-    return json.loads(p.read_text(encoding='utf-8-sig'))
-
-
-def write(p, obj):
-    p.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding='utf-8')
-
+from urllib.parse import urlencode
 
 class Flat:
     def __init__(self, data):
@@ -89,127 +68,77 @@ class Flat:
         return catalog, events
 
 
-def dictionaries(folder):
-    book = read(folder/'winline-marketbook.json')
-    files = sorted(folder.glob('winline-outcomes-*.json'))
-    pages = [read(p) for p in files]
-    if not pages:
-        raise ValueError('No outcome dictionary pages')
-    total = pages[0]['total']
-    count = pages[0]['totalPages']
-    if sorted(p['page'] for p in pages) != list(range(1,count+1)):
-        raise ValueError('Missing/duplicate dictionary pages')
-    if any(p['total']!=total or p['totalPages']!=count for p in pages):
-        raise ValueError('Dictionary metadata changed between pages')
-    rows = [r for p in pages for r in p['rows']]
-    ids = {r['id']:r['name'] for r in rows}
-    if len(rows)!=total or len(ids)!=total:
-        raise ValueError('Dictionary row count or uniqueness mismatch')
-    return book, ids
+BASE = "https://winline.kz"
+SPORTS = {149:"football",167:"tennis",10:"basketball",102:"hockey",172:"volleyball"}
 
 
-def audit(e,book,ids, binary=False):
-    markets = e['markets']
-    outcomes = [(m,o) for m in markets for o in m['outcomes']]
-    keys = collections.Counter((m['id'],m['specifiers'],o['id']) for m,o in outcomes)
-    result = dict(id=e['id'],sport_id=e['sport_id'],market_count=len(markets),
-                  outcome_count=len(outcomes),odds_equal_one=sum(o['odds']==1 for m,o in outcomes),
-                  invalid_odds=sum(not isinstance(o['odds'],(float,int)) or not math.isfinite(o['odds']) or o['odds']<1 for m,o in outcomes),
-                  duplicate_keys=sum(n-1 for n in keys.values()),
-                  unknown_market_ids=sorted({m['id'] for m in markets if str(m['id']) not in book['marketTable']}),
-                  unknown_outcome_ids=sorted({o['id'] for m,o in outcomes if o['id'] not in ids}))
-    if not binary:
-        result.update(declared_markets=e.get('activeMarketsCount'),
-                      market_count_matches=e.get('activeMarketsCount')==len(markets),
-                      active_outcomes=sum(o.get('active') is True for m,o in outcomes),
-                      active_odds_equal_one=sum(o.get('active') is True and o['odds']==1 for m,o in outcomes),
-                      players=sum(len(c.get('players') or []) for c in e.get('competitors',[])))
-    return result
-
-
-def compare(b,e):
-    full = {(m['id'],m['specifiers'],o['id']):o for m in e['markets'] for o in m['outcomes']}
-    pairs = [(m['id'],m['specifiers'],o['id'],o['odds']) for m in b['markets'] for o in m['outcomes']]
-    return dict(binary_outcomes=len(pairs), matched=sum(k[:3] in full for k in pairs),
-                equal_prices=sum(k[:3] in full and k[3]==full[k[:3]]['odds'] for k in pairs))
-
-
-def main():
-    ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--dict-dir',type=pathlib.Path,default=pathlib.Path('.'))
-    ap.add_argument('--offline',type=pathlib.Path,help='Folder with winline-events.bin and winline-match*.json')
-    ap.add_argument('--output',type=pathlib.Path,default=pathlib.Path('research_raw/winline'))
-    ap.add_argument('--catalog-only',action='store_true')
-    ap.add_argument('--event-ids',nargs='+',type=int,help='Explicit limited sample, maximum five events')
-    args=ap.parse_args()
-    if args.event_ids and len(args.event_ids)>5: ap.error('Research sample: maximum five events')
-    now=dt.datetime.now(dt.timezone.utc)
-    out=args.output/now.strftime('%Y%m%dT%H%M%S_%fZ');out.mkdir(parents=True)
-    report={'started_utc':now.isoformat(),'offline':bool(args.offline),'requests':[], 'complete_run':False,'cards':[]}
-    def fetch(url,dest,body=None):
-        curl=shutil.which('curl.exe') or shutil.which('curl')
-        if not curl: raise RuntimeError('curl not found')
-        cmd=[curl,'-sS','--max-time','60','-w','%{http_code}','-o',str(dest),'-H','Accept: application/json' if body else 'Accept: */*']
-        if body is not None:
-            bodypath=out/'request.json';write(bodypath,body)
-            cmd+=['-X','POST','-H','Content-Type: application/json','--data-binary','@'+str(bodypath)]
-        p=subprocess.run(cmd+[url],capture_output=True,text=True)
-        report['requests'].append(dict(url=url,http=p.stdout.strip(),exit=p.returncode,file=dest.name,observed_utc=dt.datetime.now(dt.timezone.utc).isoformat()))
-        print(p.stdout.strip(),dest.name,flush=True)
-        if p.returncode or p.stdout.strip()!='200': raise RuntimeError('Request failed; stopping without retry')
+def collect(run):
+    # Public application configuration, no personal account or login.
+    raw=run.get("app_config.tmp",BASE+"/js/env.js")
     try:
-        book,ids=dictionaries(args.dict_dir)
-        report['dictionary']={'marketbook_types':len(book['marketTable']),'outcomes':len(ids)}
-        raw=out/'winline-events.bin'
-        if args.offline: shutil.copyfile(args.offline/raw.name,raw)
-        else: fetch(LINE,raw)
-        catalog,events=Flat(raw.read_bytes()).decode()
-        index={e['id']:e for e in events}
-        if len(index)!=len(events): raise ValueError('Duplicate binary event IDs')
-        write(out/'catalog.json',catalog);write(out/'events.json',events)
-        report['catalog']={k:len(v) for k,v in catalog.items()}
-        checks=[audit(e,book,ids,True) for e in events]
-        report['binary']={'events':len(events),'markets':sum(c['market_count'] for c in checks),'outcomes':sum(c['outcome_count'] for c in checks),
-                          'unknown_market_ids':sorted({i for c in checks for i in c['unknown_market_ids']}),
-                          'unknown_outcome_ids':sorted({i for c in checks for i in c['unknown_outcome_ids']}),
-                          'duplicate_keys':sum(c['duplicate_keys'] for c in checks),'invalid_odds':sum(c['invalid_odds'] for c in checks),
-                          'odds_equal_one':sum(c['odds_equal_one'] for c in checks)}
-        report['sports']={str(s):{'events':sum(c['sport_id']==s for c in checks),'outcomes':sum(c['outcome_count'] for c in checks if c['sport_id']==s)} for s in SPORTS}
-        files=[]
-        if not args.catalog_only:
-            if args.offline:
-                for f in sorted(args.offline.glob('winline-match*.json')):
-                    dest=out/f.name;shutil.copyfile(f,dest);files.append(dest)
-            else:
-                selected=args.event_ids or []
-                if not args.event_ids:
-                    for s,t in SPORTS.items():
-                        candidates=[e for e in events if e['sport_id']==s and e['tournament_id']==t and len(e['competitors'])==2 and e['scheduled']>now.timestamp()*1000 and e['markets']]
-                        if candidates: selected.append(min(candidates,key=lambda e:e['scheduled'])['id'])
-                        else: print('No upcoming sample in tournament',t)
-                for eid in selected:
-                    if eid not in index: raise ValueError(f'Event {eid} missing in current line')
-                    dest=out/f'winline-match-{eid}.json'
-                    fetch(DETAIL,dest,{'query':{'id':eid},'with':['competitors.players','markets','match.venue'],'userId':None,'withQuery':{},'lang':'ru','fallbackLang':'en','raw':False})
-                    d=read(dest)
-                    if not isinstance(d,list) or len(d)!=1 or d[0]['id']!=eid: raise ValueError('Unexpected detail response')
-                    files.append(dest)
-            for f in files:
-                d=read(f)
-                if not isinstance(d,list) or len(d)!=1: raise ValueError('Unexpected detail response')
-                e=d[0];c=audit(e,book,ids)
-                c['product']=e.get('product')
-                c['comparison']=compare(index[e['id']],e) if e['id'] in index else None
-                report['cards'].append(c)
-                print('Card',e['id'],c['market_count'],c['outcome_count'],c['comparison'])
-        report['complete_run']=True
-    except (OSError,ValueError,KeyError,TypeError,RuntimeError,struct.error) as exc:
-        report['error']=str(exc);print('STOP:',exc)
+        text=raw.decode("utf-8")
+        config=json.loads(text[text.index("{"):text.rindex("}")+1])
+        headers={"x-access-token":config["SPORTSBOOK_KEY"],"x-application-id":"unknown",
+                 "Referer":BASE+"/","Origin":BASE}
     finally:
-        report['finished_utc']=dt.datetime.now(dt.timezone.utc).isoformat()
-        write(out/'manifest.json',report);print('Manifest:',out/'manifest.json')
-    return 0 if report['complete_run'] else 1
+        (run.root/"app_config.tmp").unlink(missing_ok=True)
+    run.attempt(run.get_json,"dictionaries/marketbook.json","https://assets.winline.kz/kz/prod/marketbook-505.json")
+    page=1
+    ids=set()
+    while True:
+        params={"query[provider]":"internal","query[state]":1,"page":page,"pageSize":5000,
+                "fields[0]":"id","fields[1]":"name","lang":"ru","fallbackLang":"en"}
+        d=run.attempt(run.get_json,f"dictionaries/outcomes-{page}.json",BASE+"/sb/api/outcomes/list?"+urlencode(params),headers=headers)
+        if d is None:
+            break
+        new={x["id"] for x in d["rows"]}
+        if d["page"]!=page or ids.intersection(new):
+            run.issue("Outcome dictionary pagination mismatch")
+            break
+        ids.update(new)
+        if page>=d["totalPages"]:
+            if len(ids)!=d["total"]:
+                run.issue("Outcome dictionary count mismatch")
+            break
+        page+=1
+    raw=run.get("winline-events.bin",BASE+"/cormache/sb-actual?version=3&platform=mobile&language=ru")
+    catalog,events=Flat(raw).decode()
+    write(run.root/"catalog.json",catalog)
+    cats={x["id"]:x["name"] for x in catalog["categories"]}
+    tournaments={x["id"]:x for x in catalog["tournaments"]}
+    chosen={}
+    for e in events:
+        sport=SPORTS.get(e["sport_id"])
+        if not sport or e["scheduled"]<=run.now.timestamp()*1000:
+            continue
+        t=tournaments.get(e["tournament_id"])
+        if t is None:
+            run.issue(f"Unknown tournament {e['tournament_id']}")
+            continue
+        country=cats.get(t["category_id"],"")
+        if target("winline",sport,t["id"],t["name"],country):
+            chosen[e["id"]]=e
+    write(run.root/"events.json",list(chosen.values()))
+    for sid,sport in SPORTS.items():
+        rows=[e for e in chosen.values() if e["sport_id"]==sid]
+        run.report["coverage"][sport]={"events":len(rows),"tournaments":len({e["tournament_id"] for e in rows}),
+            "known_ids_absent":sorted({i for r in MAPPING["competitions"] if r["sport"]==sport for i in r["winline"]}-{str(e["tournament_id"]) for e in events if e["sport_id"]==sid})}
+    received=0
+    for eid,e in chosen.items():
+        body={"query":{"id":eid},"with":["competitors.players","markets","match.venue"],
+              "userId":None,"withQuery":{},"lang":"ru","fallbackLang":"en","raw":False}
+        d=run.attempt(run.get_json,f"matches/{eid}.json",BASE+"/sb/api/kz/actual",body=body,headers=headers)
+        if d is None:
+            continue
+        if not isinstance(d,list) or len(d)!=1 or d[0]["id"]!=eid:
+            run.issue(f"{eid}: unexpected detail response")
+            continue
+        received+=1
+        n=len(d[0].get("markets") or [])
+        if d[0].get("activeMarketsCount") is not None and d[0]["activeMarketsCount"]!=n:
+            run.issue(f"{eid}: {n}/{d[0]['activeMarketsCount']} markets")
+    run.report["matches"]={"expected":len(chosen),"received":received}
 
 
-if __name__=='__main__':
-    raise SystemExit(main())
+if __name__=="__main__":
+    raise SystemExit(main("winline",collect))
