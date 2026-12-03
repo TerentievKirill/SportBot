@@ -25,16 +25,26 @@ def ordinary(game):
 
 def collect(run):
     query="fcountry=82&gr=664&lng=ru&ref=78"
-    data=run.get_json("catalog_raw.json",BASE+"leftMenuSports?"+query)
-    section=next(s for s in data if s["menuSectionId"]==2)
+    # selectedMs expands ligas only for the requested sport. The unselected
+    # sports in the same response contain counts, not tournament records.
     catalog={}
     all_events={}
+    seeds={"football":88637,"hockey":30619,"basketball":13589,"tennis":2330105,"volleyball":946219}
     for sport,sid in SPORTS.items():
+        cid=seeds[sport]
+        selection=f"1.{sid}.{cid},2.{sid}.{cid},10.{sid}.{cid}"
+        data=run.get_json(f"catalog-{sport}.json",BASE+"leftMenuSports?"+query+"&selectedMs="+selection)
+        section=next(s for s in data if s["menuSectionId"]==2)
         src=next((s for s in section["sports"] if s["id"]==sid),None)
         if src is None:
             run.report["coverage"][sport]={"status":"not in current catalog"}
             continue
+        if "ligas" not in src:
+            run.issue(f"{sport}: tournament list missing in expanded catalog (declared {src.get('champsCount')})")
+            continue
         leagues=list(leaves(src["ligas"]))
+        if src.get("champsCount") is not None and len(leagues)!=src["champsCount"]:
+            run.issue(f"{sport}: {len(leagues)}/{src['champsCount']} tournaments")
         catalog[sport]=[{k:v for k,v in l.items() if k!="games"} for l in leagues]
         chosen=[l for l in leagues if target("xbet",sport,l["id"],l.get("nameEng","")+" "+l.get("name",""),l.get("countryNameEng",""))]
         run.report["coverage"][sport]={"catalog":len(leagues),"selected":len(chosen),
