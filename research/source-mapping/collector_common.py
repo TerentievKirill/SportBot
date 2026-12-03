@@ -25,20 +25,40 @@ def target(source, sport, ident, name, country="", path=""):
         return False
     if sport in ("football", "hockey") and re.search(r"\b(?:women|female|женщины|женский|женская|жен)\b", t):
         return False
+    known = any(row["sport"] == sport and str(ident) in row.get(source, []) for row in MAPPING["competitions"])
     if sport == "tennis":
         # Doubles and mixed are retained as workload context, never predictions.
         if re.search(r"\b(?:itf|utr|world tennis|challenger men|atp challenger|челленджер)\b", t):
             return False
-        return bool(re.search(r"\b(?:atp|wta|australian open|roland garros|wimbledon|us open|олимпиад\w*|olympic\w*)\b", t))
-    known = any(row["sport"] == sport and str(ident) in row.get(source, []) for row in MAPPING["competitions"])
+        return known or bool(re.search(r"\b(?:atp|wta|challenger women|australian open|roland garros|wimbledon|us open|олимпиад\w*|olympic\w*)\b", t))
     if known:
         return True
     if re.search(r"\b(?:world cup|world championship|eurobasket|afrobasket|americup|asia cup|asian cup|africa cup of nations|copa america|gold cup|olympic\w*|чемпионат мира|кубок мира|чемпионат европы|чемпионат азии|чемпионат африки|кубок африки|кубок азии|кубок америки|олимпиад\w*)\b", t):
         return not bool(re.search(r"\b(?:club|клубный|клубов|division [123]|дивизион [123])\b", t))
     if sport == "football":
-        return bool(re.search(r"\b(?:uefa nations league|лига наций|uefa champions league|uefa europa league|uefa conference league|лига чемпионов uefa|лига европы uefa|лига конференций uefa)\b", t)
-                    or re.search(r"\b(?:switzerland|швейцария)\b.*\b(?:super league|суперлига)\b", t)
-                    or re.search(r"\b(?:europe|европа|uefa)\b.*\b(?:euro|евро)\b", t))
+        if re.search(r"\b(?:uefa nations league|лига наций|uefa champions league|uefa europa league|uefa conference league|лига чемпионов uefa|лига европы uefa|лига конференций uefa|europe champions league|europe europa league|europe conference league)\b", t):
+            return True
+        if re.search(r"\b(?:europe|европа|uefa)\b.*\b(?:euro|евро)\b", t):
+            return True
+        if re.search(r"\b(?:cup|кубок|league 2|league two|лига 2|division 3|segunda b|serie c|regionalliga|primavera|2 liga|challenge league)\b", t) and not re.search(r"\b(?:france|франция)\b.*\b(?:ligue 2|лига 2)\b",t):
+            return False
+        rules = (
+            (r"england|англия",r"premier league|championship|league one|премьер лига|чемпионшип|лига 1|1 я лига|апл"),
+            (r"germany|германия",r"bundesliga|бундеслига"),
+            (r"spain|испания",r"laliga|la liga|laliga2|segunda|ла лига|сегунда"),
+            (r"italy|италия",r"serie a|serie b|серия a|серия b|серия а|серия б"),
+            (r"netherlands|нидерланды",r"eredivisie|эредивизи"),
+            (r"france|франция",r"ligue 1|ligue 2|лига 1|лига 2"),
+            (r"portugal|португалия",r"primeira liga|liga portugal|примейра"),
+            (r"turkey|турция",r"super lig|superliga|суперлига"),
+            (r"saudi arabia|саудовская аравия",r"professional league|pro league|premier league|spl|премьер лига"),
+            (r"russia|россия",r"premier league|премьер лига|рпл"),
+            (r"switzerland|швейцария",r"super league|суперлига"),
+            (r"usa|united states|сша",r"mls"),
+        )
+        if re.search(r"\b(?:3 bundesliga|3 лига|3 liga|liga 3|liga portugal 2|mls next|premier league 2|u23|reserve)\b", t):
+            return False
+        return any(re.search(r"\b(?:"+c+r")\b",t) and re.search(r"\b(?:"+l+r")\b",t) for c,l in rules)
     if sport == "hockey":
         return bool(re.search(r"\b(?:nhl|ahl|khl|нхл|ахл|кхл|kontinental hockey league)\b", t)) and not bool(re.search(r"\b(?:cup|кубок|all star|звезд)\b", t))
     if sport == "volleyball":
@@ -58,7 +78,7 @@ def target(source, sport, ident, name, country="", path=""):
             (r"spain|испания", r"superliga|superliga femenina|суперлига"),
         )
     else:
-        if re.search(r"\b(?:nba|euroleague|eurocup|евролига|еврокубок|basketball champions league|лига чемпионов|vtb united league|единая лига втб)\b", t) and not re.search(r"\b(?:g league|g лига|cup|кубок|all star)\b", t.replace("eurocup","").replace("еврокубок","")):
+        if re.search(r"\b(?:nba|euroleague|eurocup|евролига|еврокубок|basketball champions league|europe champions league|лига чемпионов|vtb united league|единая лига втб)\b", t) and not re.search(r"\b(?:g league|g лига|cup|кубок|all star)\b", t.replace("eurocup","").replace("еврокубок","")):
             return True
         rules = (
             (r"spain|испания", r"liga acb|acb|liga femenina endesa|lf endesa|лига acb"),
@@ -93,7 +113,7 @@ class Run:
         self.root.mkdir(parents=True)
         self.curl = shutil.which("curl.exe") or shutil.which("curl")
         self.report = dict(source=source, started_utc=self.now.isoformat(), complete_run=False,
-                           requests=[], errors=[], coverage={})
+                           full_tz_coverage_verified=False, requests=[], errors=[], coverage={})
         self.blocked = False
 
     def issue(self, message):
@@ -149,6 +169,8 @@ def main(source, collect):
     run = Run(source)
     try:
         collect(run)
+    except KeyboardInterrupt:
+        run.issue("Interrupted by operator")
     except Exception as exc:
         run.issue(exc)
     finally:
