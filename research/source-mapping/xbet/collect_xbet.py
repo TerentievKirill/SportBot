@@ -1,168 +1,106 @@
-"""Collect a fresh 1xBet research snapshot. No input files or arguments.
-Use only with permission for automated access. No retries or credentials.
-"""
-import collections
-import datetime as dt
-import json
-import math
 import pathlib
-import shutil
-import subprocess
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from collector_common import main, target, write, MAPPING
 
-BASE = 'https://1xbet.kz/service-api'
-TARGETS = {
-    'football': (1, 88637),
-    'hockey': (2, 30619),
-    'basketball': (3, 13589),
-    'tennis': (4, 2330105),
-    'volleyball': (6, 946219),
-}
-
-
-def read(p):
-    return json.loads(p.read_text(encoding='utf-8-sig'))
-
-
-def write(p, value):
-    p.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-
-
-def canonical(v):
-    return json.dumps(v, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+BASE = "https://1xbet.kz/service-api/main-line-feed/v3/"
+SPORTS = {"football":1,"hockey":2,"basketball":3,"tennis":4,"volleyball":6}
+CDN = "https://v3.traincdn.com/genfiles/cms/betstemplates/v2/"
 
 
 def leaves(nodes):
     for node in nodes:
-        if node.get('subLigas'):
-            yield from leaves(node['subLigas'])
+        if node.get("subLigas"):
+            yield from leaves(node["subLigas"])
         else:
             yield node
 
 
-def catalog_audit(data, sid, cid):
-    section = next(s for s in data if s['menuSectionId'] == 2)
-    sport = next(s for s in section['sports'] if s['id'] == sid)
-    leagues = list(leaves(sport['ligas']))
-    ids = collections.Counter(l['id'] for l in leagues)
-    selected = next((l for l in leagues if l['id'] == cid), None)
-    games = selected.get('games', []) if selected else []
-    ordinary = [g for g in games if g.get('homeAwayFlag') is not True
-                and g.get('id') == g.get('mainGameId')
-                and g.get('opponent1', {}).get('opps')
-                and g.get('opponent2', {}).get('opps')]
-    summary = dict(sport_id=sid, league_id=cid, declared_leagues=sport['champsCount'],
-                   actual_leagues=len(leagues), unique_leagues=len(ids),
-                   declared_sport_events=sport['gamesCount'],
-                   sum_league_events=sum(l['gamesCount'] for l in leagues),
-                   selected_league_present=selected is not None,
-                   declared_selected_events=selected['gamesCount'] if selected else 0, actual_selected_events=len(games),
-                   unique_selected_events=len({g['id'] for g in games}),
-                   ordinary_candidates=len(ordinary),
-                   aggregated_events=sum(g.get('homeAwayFlag') is True for g in games),
-                   selected_subgames=sum(len(g.get('subGamesForMainGame', [])) for g in games))
-    summary['counts_match'] = (summary['declared_leagues']==len(leagues)==len(ids)
-        and summary['declared_sport_events']==summary['sum_league_events']
-        and summary['declared_selected_events']==len(games)==summary['unique_selected_events'])
-    return summary, leagues, ordinary
+def ordinary(game):
+    return (game.get("homeAwayFlag") is not True
+            and game.get("id")==game.get("mainGameId")
+            and game.get("opponent1",{}).get("opps")
+            and game.get("opponent2",{}).get("opps"))
 
 
-def card_audit(card, game):
-    if card['id'] != game['id'] or card['mainGameId'] != game['id']:
-        raise ValueError('Card ID mismatch')
-    blocks = [card, *card.get('subGamesForMainGame', [])]
-    keys, pairs = collections.Counter(), collections.Counter()
-    rows, sections = [], []
-    for block in blocks:
-        count = 0
-        for group in block.get('eventGroups', []):
-            gid = group['groupId']
-            for row in group['events']:
-                for outcome in row:
-                    typ = outcome['type']
-                    key = (block['id'], gid, group.get('shortGroupId'), group.get('groupRuleId'),
-                           typ, outcome.get('parameter'), canonical(outcome.get('eventParams')),
-                           canonical(outcome.get('player')), outcome.get('ruleId'))
-                    keys[key] += 1
-                    pairs[(gid, typ)] += 1
-                    rows.append(outcome); count += 1
-        sections.append(dict(id=block['id'], name=block.get('subGameName', 'main'),
-                             groups=len(block.get('eventGroups', [])), outcomes=count))
-    expected = {b['id'] for b in game.get('subGamesForMainGame', [])}
-    actual = {b['id'] for b in blocks[1:]}
-    invalid = sum(not isinstance(o.get('cf'),(int,float)) or not math.isfinite(o['cf']) or o['cf']<1 for o in rows)
-    return dict(id=card['id'], groups=sum(s['groups'] for s in sections),
-                main_outcomes=sections[0]['outcomes'], outcomes=len(rows),
-                declared_events_count=card.get('eventsCount'), is_event_all=card.get('isEventAll'),
-                blocked=sum(o.get('blocked') is True for o in rows), invalid_odds=invalid,
-                duplicate_keys=sum(v-1 for v in keys.values()),
-                market_outcome_pairs=[dict(group_id=g,type=t,count=n) for (g,t),n in sorted(pairs.items())],
-                scheduled_subgames=len(expected), actual_subgames=len(blocks)-1,
-                matching_subgames=len(expected & actual), missing_subgames=sorted(expected-actual),
-                extra_subgames=sorted(actual-expected), duplicate_subgame_ids=len(blocks)-1-len(actual),
-                sections=sections)
+def collect(run):
+    query="fcountry=82&gr=664&lng=ru&ref=78"
+    data=run.get_json("catalog_raw.json",BASE+"leftMenuSports?"+query)
+    section=next(s for s in data if s["menuSectionId"]==2)
+    catalog={}
+    all_events={}
+    for sport,sid in SPORTS.items():
+        src=next((s for s in section["sports"] if s["id"]==sid),None)
+        if src is None:
+            run.report["coverage"][sport]={"status":"not in current catalog"}
+            continue
+        leagues=list(leaves(src["ligas"]))
+        catalog[sport]=[{k:v for k,v in l.items() if k!="games"} for l in leagues]
+        chosen=[l for l in leagues if target("xbet",sport,l["id"],l.get("nameEng","")+" "+l.get("name",""),l.get("countryNameEng",""))]
+        run.report["coverage"][sport]={"catalog":len(leagues),"selected":len(chosen),
+            "known_ids_absent":sorted({i for r in MAPPING["competitions"] if r["sport"]==sport for i in r["xbet"]}-{str(l["id"]) for l in leagues}),
+            "tournaments":[]}
+        for league in chosen:
+            cid=league["id"]
+            selection=f"1.{sid}.{cid},2.{sid}.{cid},10.{sid}.{cid}"
+            d=run.attempt(run.get_json,f"events/{sid}-{cid}.json",BASE+"leftMenuSports?"+query+"&selectedMs="+selection)
+            if d is None:
+                continue
+            s=next((s for s in d if s["menuSectionId"]==2),{})
+            sp=next((s for s in s.get("sports",[]) if s["id"]==sid),{})
+            item=next((l for l in leaves(sp.get("ligas",[])) if l["id"]==cid),None)
+            if item is None:
+                run.issue(f"Tournament {cid} disappeared during collection")
+                continue
+            games={g["id"]:g for g in item.get("games",[])}
+            expected=item.get("gamesCount")
+            if expected is not None and len(games)<expected:
+                more=run.attempt(run.get_json,f"events/{sid}-{cid}-list.json",
+                    BASE+f"games1x2?cfView=3&count={max(40,expected)}&countryFirst=true&grMode=4&"+query+"&selectedMs="+selection)
+                if isinstance(more,list):
+                    for g in more:
+                        if g.get("liga",{}).get("id")==cid:
+                            games[g["id"]]=g
+                if len(games)<expected:
+                    run.issue(f"Tournament {cid}: {len(games)}/{expected} events, pagination not confirmed")
+            rows=[g for g in games.values() if ordinary(g) and g.get("startTs",0)>run.now.timestamp()]
+            for g in rows:
+                all_events[g["id"]]=g
+            run.report["coverage"][sport]["tournaments"].append({"id":cid,"name":league["name"],"declared":expected,"received":len(games),"matches":len(rows)})
+    write(run.root/"catalog.json",catalog)
+    write(run.root/"events.json",list(all_events.values()))
+    groups=set()
+    received=0
+    incomplete=[]
+    for eid,game in all_events.items():
+        count=max(250,game.get("eventsCount") or 0)
+        card=run.attempt(run.get_json,f"matches/{eid}.json",
+            BASE+f"gameEvents?cfView=3&countEvents={count}&fcountry=82&gameId={eid}&gr=665&grMode=4&lng=ru&marketType=1&ref=78")
+        if card is None:
+            continue
+        if card.get("id")!=eid or card.get("mainGameId")!=eid:
+            run.issue(f"{eid}: wrong card ID")
+            continue
+        received+=1
+        sections=[card,*card.get("subGamesForMainGame",[])]
+        for block in sections:
+            groups.update(g["groupId"] for g in block.get("eventGroups",[]))
+        n=sum(len(row) for g in card.get("eventGroups",[]) for row in g.get("events",[]))
+        expected=card.get("eventsCount")
+        expected_subs={g["id"] for g in game.get("subGamesForMainGame",[])}
+        actual_subs={g["id"] for g in sections[1:]}
+        if (expected is not None and n<expected) or card.get("isEventAll") is False or expected_subs-actual_subs or len(actual_subs)<(card.get("subGamesCount") or 0):
+            incomplete.append(eid)
+            run.issue(f"{eid}: full odds coverage not confirmed ({n}/{expected}, subgames {len(actual_subs)})")
+    run.report["matches"]={"expected":len(all_events),"received":received,"incomplete_odds":incomplete}
+    model=run.attempt(run.get_json,"dictionaries/map.json",CDN+"bets_model_map_short_ru.json")
+    if isinstance(model,dict):
+        parts={str(k) for k,v in model.items() if isinstance(v,list) and len(v)==2 and any(v[0]<=g<=v[1] for g in groups)}
+        if any(g<=3 for g in groups):
+            parts.add("0")
+        for part in sorted(parts,key=int):
+            run.attempt(run.get_json,f"dictionaries/part-{part}.json",CDN+f"bets_model_short_ru_{part}.json")
 
 
-def main():
-    now = dt.datetime.now(dt.timezone.utc)
-    out = pathlib.Path('research_raw/xbet') / now.strftime('%Y%m%dT%H%M%S_%fZ')
-    out.mkdir(parents=True)
-    manifest = dict(started_utc=now.isoformat(), complete_run=False,
-                    requests=[], catalogs={}, cards={}, skipped=[],
-                    dictionary_status='deferred; raw market and outcome IDs preserved')
-
-    def get(name, url):
-        dest = out/name
-        curl = shutil.which('curl.exe') or shutil.which('curl')
-        if not curl:
-            raise RuntimeError('curl not found')
-        proc = subprocess.run([curl,'-sS','--max-time','60','-w','%{http_code}', '-o',str(dest),url], capture_output=True,text=True)
-        manifest['requests'].append(dict(url=url,file=name,http=proc.stdout.strip(),exit=proc.returncode,observed_utc=dt.datetime.now(dt.timezone.utc).isoformat()))
-        print(proc.stdout.strip(), name, flush=True)
-        if proc.returncode or proc.stdout.strip()!='200':
-            raise RuntimeError(f'Request failed: {name}; stopping without retry')
-        return read(dest)
-
-    try:
-        sports = get('xbet-sports.json', BASE+'/restcore/api/External/v1/Web/Sports?nameEng=true')
-        manifest['sports'] = dict(rows=len(sports),unique_ids=len({s['sportId'] for s in sports}))
-        full_catalog, samples = {}, {}
-        for name,(sid,cid) in TARGETS.items():
-            selected = f'1.{sid}.{cid},2.{sid}.{cid},10.{sid}.{cid}'
-            url = BASE+'/main-line-feed/v3/leftMenuSports?fcountry=82&gr=664&lng=ru&ref=78&selectedMs='+selected
-            raw = get(f'xbet-{name}-catalog.json',url)
-            audit, leagues, ordinary = catalog_audit(raw,sid,cid)
-            manifest['catalogs'][name]=audit
-            full_catalog[name]=[{k:v for k,v in l.items() if k!='games'} for l in leagues]
-            print('Catalog', name, audit['actual_leagues'], audit['sum_league_events'], audit['actual_selected_events'], flush=True)
-            choices=sorted((g for g in ordinary if g['startTs']>now.timestamp()),key=lambda g:g['startTs'])
-            if choices:
-                samples[name]=choices[0]
-            else:
-                manifest['skipped'].append(dict(sport=name,reason='No eligible sample in selected league'))
-        write(out/'catalog.json',full_catalog)
-        write(out/'samples.json',samples)
-        for name,game in samples.items():
-            eid=game['id']
-            url=BASE+f'/main-line-feed/v3/gameEvents?cfView=3&countEvents=250&fcountry=82&gameId={eid}&gr=665&grMode=4&lng=ru&marketType=1&ref=78'
-            filename=f'xbet-match-{eid}.json'
-            card=get(filename,url)
-            result=card_audit(card,game)
-            manifest['cards'][name]=result
-            print('Card',eid,result['groups'],result['outcomes'],'subgames',result['matching_subgames'],flush=True)
-        cards=list(manifest['cards'].values())
-        manifest['totals']=dict(leagues=sum(c['actual_leagues'] for c in manifest['catalogs'].values()),
-                                sport_events=sum(c['sum_league_events'] for c in manifest['catalogs'].values()),
-                                cards=len(cards),outcomes=sum(c['outcomes'] for c in cards))
-        manifest['complete_run']=True
-    except (OSError,ValueError,TypeError,KeyError,StopIteration,RuntimeError) as exc:
-        manifest['error']=str(exc)
-        print('STOP:',exc,flush=True)
-    finally:
-        manifest['finished_utc']=dt.datetime.now(dt.timezone.utc).isoformat()
-        write(out/'manifest.json',manifest)
-        print('Manifest:',out/'manifest.json')
-    return 0 if manifest['complete_run'] else 1
-
-
-if __name__=='__main__':
-    raise SystemExit(main())
+if __name__=="__main__":
+    raise SystemExit(main("xbet",collect))
