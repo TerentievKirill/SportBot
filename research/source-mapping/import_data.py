@@ -42,6 +42,7 @@ table('canonical_entities',[('kind',T),('sport',T),('id',T)],[('name',T),('metad
 table('source_entities',ENTITY,[('name',T),('metadata',J)])
 table('source_mappings',ENTITY,[('canonical_id',T)])
 table('collection_runs',RUN,[('started_at',D),('finished_at',D),('complete',sa.Boolean),('manifest',J)])
+table('source_event_links',MATCH,[('source_url',T),('url_kind',T)])
 table('source_matches',OBS,[('run_id',T),('competition_id',T),('starts_at',D),('status',T),('home_score',T),('away_score',T),('stage',T),('payload',J)])
 table('source_match_participants',OBS+[('side',T),('participant_id',T)],[('name',T)])
 table('source_dictionaries',RUN+[('path',T)],[('payload',J)])
@@ -94,6 +95,33 @@ def timestamp(x):
         return v.replace(tzinfo=UTC) if v.tzinfo is None else v.astimezone(UTC)
     except (ValueError,OverflowError,OSError): return None
 
+def event_link(source, sport, eid, competition_id, competition_name, payload):
+    """Routes reconstructed from captured browser HARs, not live-verified.
+    Return no event URL when required identifiers are absent.
+    """
+    from urllib.parse import quote
+    def seg(x): return quote(str(x), safe='-')
+    def slug(x): return re.sub(r'[^a-z0-9]+','-',str(x or '').lower()).strip('-')
+    if source=='olimpbet':
+        t=payload.get('tournament') or {}
+        if t.get('sportId') and competition_id:
+            return f"https://olimpbet.kz/line/{seg(sport)}-{seg(t['sportId'])}/{seg(competition_id)}/{seg(eid)}", 'derived_event'
+    elif source=='winline':
+        ids=[payload.get(k) for k in ('sport_id','category_id','tournament_id')]
+        if all(v is not None for v in ids):
+            return 'https://winline.kz/mobile/sport/'+'/'.join(map(seg,ids))+'/match/'+seg(eid), 'derived_event'
+    elif source=='xbet':
+        league=slug(competition_name);a=slug((payload.get('opponent1') or {}).get('fullNameEng'));b=slug((payload.get('opponent2') or {}).get('fullNameEng'))
+        if competition_id and league and a and b:
+            return f'https://1xbet.kz/ru/line/{seg(sport)}/{seg(competition_id)}-{league}/{seg(eid)}-{a}-{b}', 'derived_event'
+    elif source=='flashscore':
+        if all(payload.get(k) for k in ('PX','PY','WU','WV')):
+            return f"https://www.flashscore.com/match/{seg(sport)}/{seg(payload['WU'])}-{seg(payload['PX'])}/{seg(payload['WV'])}-{seg(payload['PY'])}/?mid={seg(eid)}", 'derived_event'
+        league=(payload.get('league') or {}).get('ZL')
+        if isinstance(league,str) and league.startswith('/') and not league.startswith('//'):
+            return 'https://www.flashscore.com'+league, 'competition'
+    return None, None
+
 def run_time(r): return dt.datetime.strptime(r,'%Y%m%dT%H%M%S_%fZ').replace(tzinfo=UTC)
 def pairs(s):
     return [[x.split('÷',1) for x in row.split('¬') if '÷' in x] for row in s.split('~') if row]
@@ -123,7 +151,7 @@ class Writer:
         insert=(pg_insert if self.conn.dialect.name=='postgresql' else sqlite_insert)(t)
         vals={c.name:getattr(insert.excluded,c.name) for c in t.columns if c.name not in keys}
         # Preserve immutable observations; only entity catalog and mapping are mutable.
-        stmt=insert.on_conflict_do_update(index_elements=keys,set_=vals) if vals and name in ('source_entities','canonical_entities','source_mappings','sources','collection_runs') else insert.on_conflict_do_nothing(index_elements=keys)
+        stmt=insert.on_conflict_do_update(index_elements=keys,set_=vals) if vals and name in ('source_entities','canonical_entities','source_mappings','sources','collection_runs','source_event_links') else insert.on_conflict_do_nothing(index_elements=keys)
         self.conn.execute(stmt,rows)
     def finish(self):
         for n in list(self.buff): self.flush(n)
@@ -176,6 +204,8 @@ class Importer:
         eid=self.entity(self.s,sp,'matches',eid);cid=self.entity(self.s,sp,'competitions',cid,cname)
         k=(self.s,sp,eid);self.event_index[k]=True;self.matches[self.s]+=1
         base=self.observation(sp,eid,path)
+        url,kind=event_link(self.s,sp,eid,cid,cname,payload)
+        if url:self.w.add('source_event_links',source=self.s,sport=sp,event_id=eid,source_url=url,url_kind=kind)
         self.w.add('source_matches',**base,run_id=self.r,competition_id=cid,starts_at=timestamp(start),status=text(status),home_score=text(score[0]),away_score=text(score[1]),stage=text(stage),payload=payload)
         for side,pid,name in participants:
             pid=self.entity(self.s,sp,'participants',pid,name)
