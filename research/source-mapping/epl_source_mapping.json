@@ -1,0 +1,445 @@
+{
+  "scope": "EPL only; research_raw.zip, 2026-12-03; provisional mapping, not production database",
+  "notes": [
+    "Winline FlatBuffers layout inferred from data, not official schema. Home/away order verified against 12 Olimpbet matches.",
+    "Flashscore upcoming matches derived from standings LMU=upcoming; LMC has date precision only; matching ordered participants and UTC calendar date, not exact kickoff.",
+    "Flashscore team IDs are TI/PX/PY, corroborated by team URLs and historical UQ/UO. JA/JB not used as team master IDs.",
+    "Null means absent in the matched source sample, not absence in the provider.",
+    "Manual name aliases used. No sports API data included. No Winline odds decoded."
+  ],
+  "competition": {
+    "olimpbet": {
+      "sport_id": 100,
+      "league_id": 2
+    },
+    "winline": {
+      "sport_id": 149,
+      "league_id": 92
+    },
+    "xbet": {
+      "sport_id": 1,
+      "league_id": 88637
+    },
+    "flashscore": {
+      "sport_id": 1,
+      "league_feed_id": "dYlOSQOD",
+      "additional_table_ids": [
+        "SY30SsKF",
+        "CfoA8Dmm"
+      ],
+      "country_code_observed": 198
+    }
+  },
+  "teams": [
+    {
+      "name": "Arsenal",
+      "flashscore_id": "hA1Zm19f",
+      "olimpbet_id": 4,
+      "winline_id": 15843850,
+      "xbet_id": null,
+      "winline_name": "Арсенал",
+      "olimpbet_name": "Арсенал"
+    },
+    {
+      "name": "Aston Villa",
+      "flashscore_id": "W00wmLO0",
+      "olimpbet_id": 5,
+      "winline_id": 15843765,
+      "xbet_id": null,
+      "winline_name": "Астон Вилла",
+      "olimpbet_name": "Астон Вилла"
+    },
+    {
+      "name": "Bournemouth",
+      "flashscore_id": "OtpNdwrc",
+      "olimpbet_id": 1252,
+      "winline_id": 15843984,
+      "xbet_id": null,
+      "winline_name": "Борнмут",
+      "olimpbet_name": "Борнмут"
+    },
+    {
+      "name": "Brentford",
+      "flashscore_id": "xYe7DwID",
+      "olimpbet_id": 8,
+      "winline_id": 15848942,
+      "xbet_id": null,
+      "winline_name": "Брентфорд",
+      "olimpbet_name": "Брентфорд"
+    },
+    {
+      "name": "Brighton",
+      "flashscore_id": "2XrRecc3",
+      "olimpbet_id": null,
+      "winline_id": 15844185,
+      "xbet_id": null,
+      "winline_name": "Брайтон"
+    },
+    {
+      "name": "Chelsea",
+      "flashscore_id": "4fGZN2oK",
+      "olimpbet_id": 20,
+      "winline_id": 15844131,
+      "xbet_id": null,
+      "winline_name": "Челси",
+      "olimpbet_name": "Челси"
+    },
+    {
+      "name": "Coventry",
+      "flashscore_id": "GOvB22xg",
+      "olimpbet_id": 1257,
+      "winline_id": 52314109,
+      "xbet_id": null,
+      "winline_name": "Ковентри Сити",
+      "olimpbet_name": "Ковентри Сити"
+    },
+    {
+      "name": "Crystal Palace",
+      "flashscore_id": "AovF1Mia",
+      "olimpbet_id": 11,
+      "winline_id": 15844797,
+      "xbet_id": null,
+      "winline_name": "Кристал Пэлас",
+      "olimpbet_name": "Кристал Пэлас"
+    },
+    {
+      "name": "Everton",
+      "flashscore_id": "KluSTr9s",
+      "olimpbet_id": null,
+      "winline_id": 15845309,
+      "xbet_id": null,
+      "winline_name": "Эвертон"
+    },
+    {
+      "name": "Fulham",
+      "flashscore_id": "69ZiU2Om",
+      "olimpbet_id": 1268,
+      "winline_id": 15847672,
+      "xbet_id": 1986,
+      "winline_name": "Фулхэм",
+      "olimpbet_name": "Фулхэм",
+      "xbet_name": "Fulham"
+    },
+    {
+      "name": "Hull",
+      "flashscore_id": "S66R0t75",
+      "olimpbet_id": 1270,
+      "winline_id": 52314113,
+      "xbet_id": null,
+      "winline_name": "Халл Сити",
+      "olimpbet_name": "Халл Сити"
+    },
+    {
+      "name": "Ipswich",
+      "flashscore_id": "thqhB2MB",
+      "olimpbet_id": null,
+      "winline_id": 15848356,
+      "xbet_id": null,
+      "winline_name": "Ипсвич Таун"
+    },
+    {
+      "name": "Leeds",
+      "flashscore_id": "tUxUbLR2",
+      "olimpbet_id": 13,
+      "winline_id": 45826924,
+      "xbet_id": null,
+      "winline_name": "Лидс Юнайтед",
+      "olimpbet_name": "Лидс"
+    },
+    {
+      "name": "Liverpool",
+      "flashscore_id": "lId4TMwf",
+      "olimpbet_id": 14,
+      "winline_id": 16310860,
+      "xbet_id": null,
+      "winline_name": "Ливерпуль",
+      "olimpbet_name": "Ливерпуль"
+    },
+    {
+      "name": "Manchester City",
+      "flashscore_id": "Wtn9Stg0",
+      "olimpbet_id": 15,
+      "winline_id": 15844132,
+      "xbet_id": null,
+      "winline_name": "Манчестер Сити",
+      "olimpbet_name": "Манчестер Сити"
+    },
+    {
+      "name": "Manchester Utd",
+      "flashscore_id": "ppjDR086",
+      "olimpbet_id": 3,
+      "winline_id": 16462759,
+      "xbet_id": null,
+      "winline_name": "Манчестер Юнайтед",
+      "olimpbet_name": "Манчестер Юнайтед"
+    },
+    {
+      "name": "Newcastle",
+      "flashscore_id": "p6ahwuwJ",
+      "olimpbet_id": null,
+      "winline_id": 15844785,
+      "xbet_id": null,
+      "winline_name": "Ньюкасл Юнайтед"
+    },
+    {
+      "name": "Nottingham",
+      "flashscore_id": "UsushcZr",
+      "olimpbet_id": null,
+      "winline_id": 15844059,
+      "xbet_id": null,
+      "winline_name": "Ноттингем Форест"
+    },
+    {
+      "name": "Sunderland",
+      "flashscore_id": "WSzc94ws",
+      "olimpbet_id": null,
+      "winline_id": 15848361,
+      "xbet_id": null,
+      "winline_name": "Сандерленд"
+    },
+    {
+      "name": "Tottenham",
+      "flashscore_id": "UDg08Ohm",
+      "olimpbet_id": 19,
+      "winline_id": 15844198,
+      "xbet_id": 1984,
+      "winline_name": "Тоттенхэм",
+      "olimpbet_name": "Тоттенхэм",
+      "xbet_name": "Tottenham Hotspur"
+    }
+  ],
+  "matches": [
+    {
+      "home": "Tottenham",
+      "away": "Fulham",
+      "start_utc": "2026-12-03T20:00:00Z",
+      "sportradar_id": "sr:match:72221454",
+      "winline_id": 117227790,
+      "olimpbet_id": 9370807,
+      "xbet_id": 773057942,
+      "flashscore_id": "ht3BKPnp",
+      "flashscore_date_only": "2026-12-03",
+      "xbet_const_id": 396582848
+    },
+    {
+      "home": "Chelsea",
+      "away": "Liverpool",
+      "start_utc": "2026-12-05T12:30:00Z",
+      "sportradar_id": "sr:match:72221462",
+      "winline_id": 117281515,
+      "olimpbet_id": 9425223,
+      "xbet_id": null,
+      "flashscore_id": "YwsJMXZR",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Aston Villa",
+      "away": "Crystal Palace",
+      "start_utc": "2026-12-05T15:00:00Z",
+      "sportradar_id": "sr:match:72221456",
+      "winline_id": 117281529,
+      "olimpbet_id": 9425227,
+      "xbet_id": null,
+      "flashscore_id": "fTu3QFz3",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Bournemouth",
+      "away": "Hull",
+      "start_utc": "2026-12-05T15:00:00Z",
+      "sportradar_id": "sr:match:72221458",
+      "winline_id": 117281519,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": "Qg1JI3Hd",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Leeds",
+      "away": "Ipswich",
+      "start_utc": "2026-12-05T15:00:00Z",
+      "sportradar_id": "sr:match:72221466",
+      "winline_id": 117281512,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": "CnycFkS1",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Manchester Utd",
+      "away": "Coventry",
+      "start_utc": "2026-12-05T15:00:00Z",
+      "sportradar_id": "sr:match:72221468",
+      "winline_id": 117281528,
+      "olimpbet_id": 9425228,
+      "xbet_id": null,
+      "flashscore_id": "4tOrwgK8",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Nottingham",
+      "away": "Brighton",
+      "start_utc": "2026-12-05T17:30:00Z",
+      "sportradar_id": "sr:match:72221472",
+      "winline_id": 117281533,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": "r73NIOYg",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Brentford",
+      "away": "Manchester City",
+      "start_utc": "2026-12-05T20:00:00Z",
+      "sportradar_id": "sr:match:72221460",
+      "winline_id": 117281520,
+      "olimpbet_id": 9425256,
+      "xbet_id": null,
+      "flashscore_id": "0QrBOg5F",
+      "flashscore_date_only": "2026-12-05"
+    },
+    {
+      "home": "Everton",
+      "away": "Fulham",
+      "start_utc": "2026-12-06T14:00:00Z",
+      "sportradar_id": "sr:match:72221464",
+      "winline_id": 117281537,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": "4MXlHBck",
+      "flashscore_date_only": "2026-12-06"
+    },
+    {
+      "home": "Newcastle",
+      "away": "Sunderland",
+      "start_utc": "2026-12-06T14:00:00Z",
+      "sportradar_id": "sr:match:72221470",
+      "winline_id": 117281535,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": "zs0FKp4s",
+      "flashscore_date_only": "2026-12-06"
+    },
+    {
+      "home": "Tottenham",
+      "away": "Arsenal",
+      "start_utc": "2026-12-06T16:30:00Z",
+      "sportradar_id": "sr:match:72221474",
+      "winline_id": 117281516,
+      "olimpbet_id": 9425255,
+      "xbet_id": null,
+      "flashscore_id": "GK1VG236",
+      "flashscore_date_only": "2026-12-06"
+    },
+    {
+      "home": "Fulham",
+      "away": "Brentford",
+      "start_utc": "2026-12-12T15:00:00Z",
+      "sportradar_id": "sr:match:72221484",
+      "winline_id": 117288000,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Ipswich",
+      "away": "Newcastle",
+      "start_utc": "2026-12-12T15:00:00Z",
+      "sportradar_id": "sr:match:72221488",
+      "winline_id": 117287983,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Liverpool",
+      "away": "Leeds",
+      "start_utc": "2026-12-12T15:00:00Z",
+      "sportradar_id": "sr:match:72221490",
+      "winline_id": 117288029,
+      "olimpbet_id": 9432071,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Manchester City",
+      "away": "Chelsea",
+      "start_utc": "2026-12-12T17:30:00Z",
+      "sportradar_id": "sr:match:72221492",
+      "winline_id": 117288006,
+      "olimpbet_id": 9432066,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Arsenal",
+      "away": "Bournemouth",
+      "start_utc": "2026-12-13T14:00:00Z",
+      "sportradar_id": "sr:match:72221476",
+      "winline_id": 117288027,
+      "olimpbet_id": 9432064,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Brighton",
+      "away": "Everton",
+      "start_utc": "2026-12-13T14:00:00Z",
+      "sportradar_id": "sr:match:72221478",
+      "winline_id": 117288021,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Sunderland",
+      "away": "Nottingham",
+      "start_utc": "2026-12-13T14:00:00Z",
+      "sportradar_id": "sr:match:72221494",
+      "winline_id": 117288024,
+      "olimpbet_id": null,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Coventry",
+      "away": "Aston Villa",
+      "start_utc": "2026-12-13T16:30:00Z",
+      "sportradar_id": "sr:match:72221480",
+      "winline_id": 117288056,
+      "olimpbet_id": 9432060,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Crystal Palace",
+      "away": "Manchester Utd",
+      "start_utc": "2026-12-13T19:00:00Z",
+      "sportradar_id": "sr:match:72221482",
+      "winline_id": 117287992,
+      "olimpbet_id": 9432057,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    },
+    {
+      "home": "Hull",
+      "away": "Tottenham",
+      "start_utc": "2026-12-14T20:00:00Z",
+      "sportradar_id": "sr:match:75807060",
+      "winline_id": 117288016,
+      "olimpbet_id": 9432058,
+      "xbet_id": null,
+      "flashscore_id": null,
+      "flashscore_date_only": null
+    }
+  ]
+}
