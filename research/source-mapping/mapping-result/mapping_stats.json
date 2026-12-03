@@ -1,0 +1,931 @@
+{
+  "tolerance_minutes": 120,
+  "counts": {
+    "sports": {
+      "entities": 5,
+      "linked_entities": 5,
+      "groups_by_provider_count": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 5
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 5,
+        "winline": 5,
+        "xbet": 5,
+        "flashscore": 5
+      },
+      "linked_entities_by_sport": {
+        "unscoped": 5
+      }
+    },
+    "competitions": {
+      "entities": 1540,
+      "linked_entities": 290,
+      "groups_by_provider_count": {
+        "1": 1250,
+        "2": 131,
+        "3": 115,
+        "4": 44
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 480,
+        "winline": 404,
+        "xbet": 561,
+        "flashscore": 589
+      },
+      "linked_entities_by_sport": {
+        "football": 134,
+        "hockey": 41,
+        "basketball": 68,
+        "volleyball": 28,
+        "tennis": 19
+      }
+    },
+    "participants": {
+      "entities": 11343,
+      "linked_entities": 779,
+      "groups_by_provider_count": {
+        "1": 10564,
+        "2": 122,
+        "3": 102,
+        "4": 555
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 771,
+        "winline": 4166,
+        "xbet": 885,
+        "flashscore": 7517
+      },
+      "linked_entities_by_sport": {
+        "football": 456,
+        "hockey": 79,
+        "basketball": 138,
+        "volleyball": 76,
+        "tennis": 30
+      }
+    },
+    "matches": {
+      "entities": 39163,
+      "linked_entities": 581,
+      "groups_by_provider_count": {
+        "1": 38582,
+        "2": 154,
+        "3": 66,
+        "4": 361
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 544,
+        "winline": 2337,
+        "xbet": 610,
+        "flashscore": 37041
+      },
+      "linked_entities_by_sport": {
+        "football": 401,
+        "hockey": 49,
+        "basketball": 77,
+        "volleyball": 39,
+        "tennis": 15
+      }
+    },
+    "players": {
+      "entities": 34635,
+      "linked_entities": 615,
+      "groups_by_provider_count": {
+        "1": 34020,
+        "2": 599,
+        "3": 16,
+        "4": 0
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 6867,
+        "winline": 11004,
+        "xbet": 10555,
+        "flashscore": 6840
+      },
+      "linked_entities_by_sport": {
+        "football": 601,
+        "basketball": 14
+      }
+    },
+    "venues": {
+      "entities": 0,
+      "linked_entities": 0,
+      "groups_by_provider_count": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 0,
+        "winline": 0,
+        "xbet": 0,
+        "flashscore": 0
+      },
+      "linked_entities_by_sport": {}
+    },
+    "cities": {
+      "entities": 0,
+      "linked_entities": 0,
+      "groups_by_provider_count": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 0,
+        "winline": 0,
+        "xbet": 0,
+        "flashscore": 0
+      },
+      "linked_entities_by_sport": {}
+    },
+    "markets": {
+      "entities": 3017,
+      "linked_entities": 0,
+      "groups_by_provider_count": {
+        "1": 3017,
+        "2": 0,
+        "3": 0,
+        "4": 0
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 1362,
+        "winline": 312,
+        "xbet": 1343,
+        "flashscore": 0
+      },
+      "linked_entities_by_sport": {}
+    },
+    "outcomes": {
+      "entities": 6714,
+      "linked_entities": 0,
+      "groups_by_provider_count": {
+        "1": 6714,
+        "2": 0,
+        "3": 0,
+        "4": 0
+      },
+      "native_ids_by_provider": {
+        "olimpbet": 2391,
+        "winline": 1019,
+        "xbet": 3304,
+        "flashscore": 0
+      },
+      "linked_entities_by_sport": {}
+    }
+  },
+  "match_validation": {
+    "max_kickoff_span_seconds": 3600.0,
+    "kickoff_spans": {
+      "same_kickoff": 568,
+      "within_60_minutes": 2,
+      "within_30_minutes": 11
+    }
+  },
+  "evidence": {
+    "competitions": {
+      "football": {
+        "accepted_merges": {
+          "reviewed_catalog": 225,
+          "shared_fixture_ids": 1
+        },
+        "ambiguous_candidates": {
+          "shared_fixture_ids": 6,
+          "independent_fixture_pairs": 5
+        }
+      },
+      "hockey": {
+        "accepted_merges": {
+          "reviewed_catalog": 71
+        },
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {
+          "reviewed_catalog": 107,
+          "same_catalog_scope_and_name": 1,
+          "independent_fixture_pairs": 1
+        },
+        "ambiguous_candidates": {}
+      },
+      "volleyball": {
+        "accepted_merges": {
+          "reviewed_catalog": 57
+        },
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {
+          "reviewed_catalog": 31
+        },
+        "ambiguous_candidates": {}
+      }
+    },
+    "participants": {
+      "football": {
+        "accepted_merges": {
+          "reviewed_participant": 743,
+          "shared_fixture_id_and_orientation": 165,
+          "same_name_in_verified_competition": 262,
+          "unique_fixture_both_sides": 18
+        },
+        "ambiguous_candidates": {
+          "shared_fixture_id_and_orientation": 57,
+          "same_name_in_verified_competition": 81,
+          "unique_fixture_both_sides": 164
+        }
+      },
+      "hockey": {
+        "accepted_merges": {
+          "reviewed_participant": 194,
+          "shared_fixture_id_and_orientation": 8,
+          "same_name_in_verified_competition": 30,
+          "unique_fixture_both_sides": 1
+        },
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {
+          "reviewed_participant": 239,
+          "shared_fixture_id_and_orientation": 18,
+          "same_name_in_verified_competition": 58,
+          "unique_fixture_both_sides": 1
+        },
+        "ambiguous_candidates": {
+          "same_name_in_verified_competition": 3,
+          "unique_fixture_both_sides": 6
+        }
+      },
+      "volleyball": {
+        "accepted_merges": {
+          "reviewed_participant": 198,
+          "shared_fixture_id_and_orientation": 6,
+          "same_name_in_verified_competition": 12,
+          "unique_fixture_both_sides": 1
+        },
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {
+          "reviewed_participant": 32,
+          "shared_fixture_id_and_orientation": 5,
+          "same_name_in_verified_competition": 1,
+          "unique_fixture_both_sides": 4
+        },
+        "ambiguous_candidates": {}
+      }
+    },
+    "matches": {
+      "football": {
+        "accepted_merges": {
+          "shared_match_id": 350,
+          "competition_participants_kickoff": 584
+        },
+        "ambiguous_candidates": {}
+      },
+      "hockey": {
+        "accepted_merges": {
+          "shared_match_id": 35,
+          "competition_participants_kickoff": 103
+        },
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {
+          "shared_match_id": 45,
+          "competition_participants_kickoff": 120
+        },
+        "ambiguous_candidates": {}
+      },
+      "volleyball": {
+        "accepted_merges": {
+          "shared_match_id": 26,
+          "competition_participants_kickoff": 85
+        },
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {
+          "shared_match_id": 7,
+          "competition_participants_kickoff": 14
+        },
+        "ambiguous_candidates": {}
+      }
+    },
+    "players": {
+      "football": {
+        "accepted_merges": {
+          "full_name_and_verified_team": 617
+        },
+        "ambiguous_candidates": {
+          "full_name_and_verified_team": 6
+        }
+      },
+      "hockey": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {
+          "full_name_and_verified_team": 14
+        },
+        "ambiguous_candidates": {}
+      },
+      "volleyball": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      }
+    },
+    "cities": {
+      "football": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "hockey": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "volleyball": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      }
+    },
+    "venues": {
+      "football": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "hockey": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "basketball": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "volleyball": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "tennis": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      },
+      "": {
+        "accepted_merges": {},
+        "ambiguous_candidates": {}
+      }
+    }
+  },
+  "input_sha256": {
+    "olimpbet": "75151b47183b551a09d8441c3a2513825cb93d6cd59e753c45feba3ff7afd6d6",
+    "winline": "81bbfcc862cbbee888ade12248bbf163ff4b00b5e96c9a7205041f584688b43a",
+    "xbet": "ad98ac8bba3782e0289eb0a05573d6e242dad79a926e6a85bec7c7e27cefd99c",
+    "flashscore": "c66596ed5e1abd334d163d29fc36c157ccf35a2a740e57e23bab9a14cc95d471"
+  },
+  "archives": {
+    "bookmakers": {
+      "winline": {
+        "selected_run": "20261203T152024_943468Z",
+        "runs": {
+          "20261203T152024_943468Z": {
+            "files": 549,
+            "bytes": 31792566
+          }
+        },
+        "binary_events_all_sports": 3336,
+        "aggregate_events": 536,
+        "match_cards": 536,
+        "player_ids_without_names": 3,
+        "skipped": {
+          "other_sport": 883,
+          "esports_category": 116
+        }
+      },
+      "xbet": {
+        "selected_run": "20261203T151856_967789Z",
+        "runs": {
+          "20261203T151443_233273Z": {
+            "files": 2,
+            "bytes": 7839
+          },
+          "20261203T151856_967789Z": {
+            "files": 775,
+            "bytes": 97419898
+          }
+        },
+        "listed_events": 635,
+        "fixture_contexts": 610,
+        "skipped": {},
+        "location_labels_without_native_ids": 502
+      },
+      "olimpbet": {
+        "selected_run": "20261203T151523_243754Z",
+        "runs": {
+          "20261203T151523_243754Z": {
+            "files": 623,
+            "bytes": 169036558
+          },
+          "20261203T151952_151227Z": {
+            "files": 28,
+            "bytes": 8153173
+          }
+        },
+        "listed_events": 545,
+        "catalog_competitions": 494,
+        "matched_cards": 544,
+        "player_ids_without_names": 6867,
+        "skipped": {
+          "not_main_sport_fixture": 1
+        }
+      }
+    },
+    "flashscore": {
+      "football": {
+        "sports": 1,
+        "competitions": 278,
+        "participants": 2367,
+        "players": 1985,
+        "summaries_with_venue_or_city_labels": 123,
+        "matches": 11377,
+        "observed_season_ids_with_labels": 28,
+        "observed_stage_ids": 320,
+        "city_labels_without_ids": 49,
+        "venue_city_labels_without_ids": 61,
+        "incomplete_event_evidence": 226,
+        "players_with_unique_observed_team": 1797
+      },
+      "tennis": {
+        "sports": 1,
+        "competitions": 71,
+        "participants": 2161,
+        "matches": 3303,
+        "observed_season_ids_with_labels": 4,
+        "observed_stage_ids": 72,
+        "city_labels_without_ids": 0,
+        "venue_city_labels_without_ids": 0,
+        "incomplete_event_evidence": 2351,
+        "players_with_unique_observed_team": 0
+      },
+      "basketball": {
+        "sports": 1,
+        "competitions": 96,
+        "participants": 1501,
+        "players": 2835,
+        "summaries_with_venue_or_city_labels": 384,
+        "matches": 7641,
+        "observed_season_ids_with_labels": 14,
+        "observed_stage_ids": 100,
+        "city_labels_without_ids": 152,
+        "venue_city_labels_without_ids": 179,
+        "incomplete_event_evidence": 1473,
+        "players_with_unique_observed_team": 2141
+      },
+      "hockey": {
+        "sports": 1,
+        "competitions": 61,
+        "participants": 651,
+        "players": 2020,
+        "summaries_with_venue_or_city_labels": 183,
+        "matches": 6098,
+        "observed_season_ids_with_labels": 3,
+        "observed_stage_ids": 63,
+        "city_labels_without_ids": 68,
+        "venue_city_labels_without_ids": 72,
+        "incomplete_event_evidence": 142,
+        "players_with_unique_observed_team": 1985
+      },
+      "volleyball": {
+        "sports": 1,
+        "competitions": 83,
+        "participants": 837,
+        "summaries_with_venue_or_city_labels": 87,
+        "matches": 8622,
+        "observed_season_ids_with_labels": 26,
+        "observed_stage_ids": 85,
+        "city_labels_without_ids": 45,
+        "venue_city_labels_without_ids": 46,
+        "incomplete_event_evidence": 1735,
+        "players_with_unique_observed_team": 0
+      },
+      "manifests": [
+        {
+          "complete_run": false,
+          "full_tz_coverage_verified": false,
+          "request_status_counts": {
+            "200": 5871,
+            "404": 10,
+            "307": 4
+          },
+          "recorded_errors": 94,
+          "collector_coverage": {
+            "football": {
+              "tournaments_requested": 28,
+              "fixtures": {
+                "tournaments_with_manifest_counts": 28,
+                "expected": 3898,
+                "received": 3898
+              },
+              "results": {
+                "tournaments_with_manifest_counts": 28,
+                "expected": 5185,
+                "received": 5185
+              }
+            },
+            "hockey": {
+              "tournaments_requested": 3,
+              "fixtures": {
+                "tournaments_with_manifest_counts": 3,
+                "expected": 2091,
+                "received": 2091
+              },
+              "results": {
+                "tournaments_with_manifest_counts": 3,
+                "expected": 1226,
+                "received": 1226
+              }
+            },
+            "basketball": {
+              "tournaments_requested": 18,
+              "fixtures": {
+                "tournaments_with_manifest_counts": 0,
+                "expected": 0,
+                "received": 0
+              },
+              "results": {
+                "tournaments_with_manifest_counts": 0,
+                "expected": 0,
+                "received": 0
+              }
+            },
+            "tennis": {
+              "tournaments_requested": 4,
+              "fixtures": {
+                "tournaments_with_manifest_counts": 4,
+                "expected": 11,
+                "received": 11
+              },
+              "results": {
+                "tournaments_with_manifest_counts": 4,
+                "expected": 45,
+                "received": 45
+              }
+            },
+            "volleyball": {
+              "tournaments_requested": 29,
+              "fixtures": {
+                "tournaments_with_manifest_counts": 0,
+                "expected": 0,
+                "received": 0
+              },
+              "results": {
+                "tournaments_with_manifest_counts": 0,
+                "expected": 0,
+                "received": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "markets": {
+      "olimpbet": {
+        "runs": [
+          "20261203T151523_243754Z"
+        ],
+        "market_keys": 1362,
+        "outcome_keys": 2391,
+        "card_events": 545,
+        "card_files": 545,
+        "card_market_occurrences": 97003,
+        "card_outcome_occurrences": 568813,
+        "dictionary_descriptions": 2587,
+        "dictionary_market_types": 1738,
+        "dictionary_outcome_types": 4093,
+        "dictionary_virtual_markets": 4537,
+        "events_json_events": 545,
+        "events_json_market_occurrences": 2996,
+        "events_json_outcome_occurrences": 7219,
+        "market_missing_dictionary": 0,
+        "market_occurrences": 99999,
+        "outcome_missing_dictionary": 0,
+        "outcome_occurrences": 576032,
+        "outcome_virtual_mismatch": 0,
+        "outcome_without_virtual_id": 24860
+      },
+      "winline": {
+        "runs": [
+          "20261203T152024_943468Z"
+        ],
+        "market_keys": 312,
+        "outcome_keys": 1019,
+        "binary_events": 2337,
+        "binary_market_occurrences": 22595,
+        "binary_outcome_occurrences": 47103,
+        "card_events": 536,
+        "card_files": 536,
+        "card_market_occurrences": 40215,
+        "card_outcome_occurrences": 140438,
+        "dictionary_market_types": 4443,
+        "dictionary_outcome_types": 37491,
+        "market_missing_dictionary": 0,
+        "market_occurrences": 62810,
+        "outcome_missing_dictionary": 0,
+        "outcome_occurrences": 187541
+      },
+      "xbet": {
+        "runs": [
+          "20261203T151856_967789Z"
+        ],
+        "market_keys": 1343,
+        "outcome_keys": 3304,
+        "card_files": 635,
+        "dictionary_files": 69,
+        "dictionary_market_types": 4355,
+        "dictionary_outcome_types": 13412,
+        "event_listing_files": 62,
+        "market_missing_dictionary": 0,
+        "market_occurrences": 61071,
+        "market_with_rule_code": 2435,
+        "outcome_missing_dictionary": 0,
+        "outcome_occurrences": 699136,
+        "outcome_with_rule_code": 780
+      }
+    }
+  },
+  "example_audit": {
+    "errors": [],
+    "sections": {
+      "sports": {
+        "rows": 5,
+        "rows_by_sport": {
+          "basketball": 1,
+          "football": 1,
+          "hockey": 1,
+          "tennis": 1,
+          "volleyball": 1
+        },
+        "rows_by_provider_count": {
+          "4": 5
+        },
+        "identifiers_by_provider": {
+          "olimpbet": 5,
+          "winline": 5,
+          "xbet": 5,
+          "flashscore": 5
+        }
+      },
+      "competitions": {
+        "rows": 61,
+        "rows_by_sport": {
+          "basketball": 14,
+          "football": 28,
+          "hockey": 3,
+          "tennis": 2,
+          "volleyball": 14
+        },
+        "rows_by_provider_count": {
+          "1": 12,
+          "3": 11,
+          "4": 38
+        },
+        "identifiers_by_provider": {
+          "olimpbet": 49,
+          "winline": 48,
+          "xbet": 49,
+          "flashscore": 52
+        }
+      },
+      "participants": {
+        "rows": 67,
+        "rows_by_sport": {
+          "basketball": 14,
+          "football": 20,
+          "hockey": 27,
+          "tennis": 4,
+          "volleyball": 2
+        },
+        "rows_by_provider_count": {
+          "3": 10,
+          "4": 57
+        },
+        "identifiers_by_provider": {
+          "olimpbet": 60,
+          "winline": 64,
+          "xbet": 67,
+          "flashscore": 67
+        }
+      },
+      "matches": {
+        "rows": 47,
+        "rows_by_sport": {
+          "basketball": 8,
+          "football": 21,
+          "hockey": 16,
+          "tennis": 1,
+          "volleyball": 1
+        },
+        "rows_by_provider_count": {
+          "2": 4,
+          "3": 4,
+          "4": 39
+        },
+        "identifiers_by_provider": {
+          "olimpbet": 43,
+          "winline": 43,
+          "xbet": 47,
+          "flashscore": 43
+        }
+      },
+      "players": {
+        "rows": 0,
+        "rows_by_sport": {},
+        "rows_by_provider_count": {},
+        "identifiers_by_provider": {
+          "olimpbet": 0,
+          "winline": 0,
+          "xbet": 0,
+          "flashscore": 0
+        }
+      },
+      "venues": {
+        "rows": 0,
+        "rows_by_sport": {},
+        "rows_by_provider_count": {},
+        "identifiers_by_provider": {
+          "olimpbet": 0,
+          "winline": 0,
+          "xbet": 0,
+          "flashscore": 0
+        }
+      },
+      "cities": {
+        "rows": 0,
+        "rows_by_sport": {},
+        "rows_by_provider_count": {},
+        "identifiers_by_provider": {
+          "olimpbet": 0,
+          "winline": 0,
+          "xbet": 0,
+          "flashscore": 0
+        }
+      },
+      "markets": {
+        "rows": 0,
+        "rows_by_sport": {},
+        "rows_by_provider_count": {},
+        "identifiers_by_provider": {
+          "olimpbet": 0,
+          "winline": 0,
+          "xbet": 0,
+          "flashscore": 0
+        }
+      },
+      "outcomes": {
+        "rows": 0,
+        "rows_by_sport": {},
+        "rows_by_provider_count": {},
+        "identifiers_by_provider": {
+          "olimpbet": 0,
+          "winline": 0,
+          "xbet": 0,
+          "flashscore": 0
+        }
+      }
+    },
+    "cross_provider_edges": 915,
+    "cross_section_id_reuse": [
+      {
+        "provider": "flashscore",
+        "source_id": "tUxUbLR2",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "11",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "13",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "3",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "4",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "5",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "789",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      },
+      {
+        "provider": "olimpbet",
+        "source_id": "8",
+        "sections": [
+          "competitions",
+          "participants"
+        ]
+      }
+    ]
+  },
+  "example_comparison": {
+    "sports": {
+      "example_edges_by_status": {
+        "same_generated_row": 30
+      },
+      "generated_edges_outside_example": 0
+    },
+    "competitions": {
+      "example_edges_by_status": {
+        "one_endpoint_observed": 2,
+        "same_generated_row": 261
+      },
+      "generated_edges_outside_example": 482
+    },
+    "participants": {
+      "example_edges_by_status": {
+        "same_generated_row": 372
+      },
+      "generated_edges_outside_example": 3401
+    },
+    "matches": {
+      "example_edges_by_status": {
+        "same_generated_row": 250
+      },
+      "generated_edges_outside_example": 2268
+    },
+    "players": {
+      "example_edges_by_status": {},
+      "generated_edges_outside_example": 647
+    },
+    "venues": {
+      "example_edges_by_status": {},
+      "generated_edges_outside_example": 0
+    },
+    "cities": {
+      "example_edges_by_status": {},
+      "generated_edges_outside_example": 0
+    },
+    "markets": {
+      "example_edges_by_status": {},
+      "generated_edges_outside_example": 0
+    },
+    "outcomes": {
+      "example_edges_by_status": {},
+      "generated_edges_outside_example": 0
+    }
+  }
+}
