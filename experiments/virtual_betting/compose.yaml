@@ -1,0 +1,19 @@
+services:
+  virtual-betting-bot:
+    build:
+      context: ../..
+      dockerfile: experiments/virtual_betting/Dockerfile
+    image: sportbot-virtual-betting:local
+    container_name: sportbot-virtual-betting-bot
+    env_file:
+      - ../../.env
+    environment:
+      VIRTUAL_BETTING_DB: /app/data/virtual_betting.sqlite3
+      TZ: Asia/Almaty
+    volumes:
+      - ../../data:/app/data
+      - ../../outputs/virtual-betting:/app/outputs
+    working_dir: /app
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
