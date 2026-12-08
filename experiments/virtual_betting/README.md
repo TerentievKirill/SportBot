@@ -6,10 +6,11 @@ A separate Docker worker uses its own SQLite ledger and its own seven-day footba
 
 - Loads the next seven days of football fixtures once from API-Sports into `data/virtual_betting.sqlite3`.
 - About 25 minutes before kickoff, runs the existing Olimpbet, 1xBet and Winline collectors for the configured football league pages.
-- Uses only fresh, time-matched 1X2 quotes present for all three bookmakers.
-- Removes each bookmaker's 1X2 margin, averages the three normalized probability sets, and chooses P1 or P2 with the higher probability.
+- Uses fresh, time-matched 1X2 quotes from whichever bookmakers returned them. One bookmaker is enough for a match; if two or three return valid quotes, all available sources are included.
+- Removes each available bookmaker's 1X2 margin, averages the normalized probabilities across the sources that worked for that match, and chooses P1 or P2 with the higher probability.
+- If none of the three collectors returns a complete 1X2 market for a match, that match is skipped.
 - Chooses the best available price for that selection.
-- Uses the deliberately simple stake ladder: 50–55% = 500 ₸, then +500 ₸ per five percentage points, capped at 4,000 ₸. Below 50% is a skip.
+- Uses the deliberately simple stake ladder: below 50% = skip; 50–55% = 500 ₸; 55–60% = 1,000 ₸; 60–65% = 1,200 ₸; above 65% = +200 ₸ for every next five percentage points.
 - Schedules the first result check for kickoff +4 hours. If the fixture is not final, the next check is scheduled four hours later.
 - Treats a draw as a loss for a P1/P2 selection.
 - Stops after seven days and writes `outputs/virtual-betting/virtual-bets.csv` and `report.json`.
@@ -59,13 +60,3 @@ docker compose -f experiments/virtual_betting/compose.yaml stop
 ```
 
 The main SportBot container may remain stopped. The experiment uses its own database and persistent bookmaker data volume.
-
-## Local tests
-
-From the repository root:
-
-```bash
-PYTHONPATH=experiments/virtual_betting:experiments/bookmakers python -m unittest discover -s experiments/virtual_betting/tests -v
-```
-
-A successful unit-test run does not replace a live smoke test of the three bookmaker sources and API-Sports key. Do not treat the experiment as ready until that live smoke test confirms fresh 1X2 observations for one upcoming match.
