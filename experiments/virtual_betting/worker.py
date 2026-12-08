@@ -318,7 +318,8 @@ def write_report(db: sqlite3.Connection) -> None:
     closed = db.execute("SELECT stake,odds,profit,status FROM virtual_bets WHERE status IN ('won','lost')").fetchall()
     total_staked = sum(row["stake"] for row in closed)
     wins = sum(row["status"] == "won" for row in closed)
-    data["total_bets"] = len(closed)
+    data["closed_bets"] = len(closed)
+    data["total_bets"] = len(closed) + data["pending"]
     data["total_staked"] = total_staked
     data["roi_percent"] = round(data["net_profit"] / total_staked * 100, 2) if total_staked else 0.0
     data["win_rate_percent"] = round(wins / len(closed) * 100, 2) if closed else 0.0
