@@ -22,8 +22,7 @@ The database stores the schedule, next result-check time, ledger, balance histor
 Set these values in the repository-root `.env`:
 
 - `API_SPORTS_KEY` — used for the one-time weekly schedule import and result checks.
-- `TELEGRAM_BOT_TOKEN` — token from BotFather.
-- `TELEGRAM_ALLOWED_USER_IDS` — your numeric Telegram user ID.
+- `TELEGRAM_BOT_TOKEN` — token from BotFather. The bot is open: anyone who finds it can use `/balance`. Sending `/start` subscribes that chat to bet and result notifications. No user-ID allowlist or restart is required.
 
 The existing collector source configuration is in `experiments/bookmakers/sources.toml`. It is enabled for the three public prematch pages. The collector records access restrictions and stops rather than trying to bypass them. Confirm that your intended collection and reuse are permitted by each provider before starting.
 
@@ -38,15 +37,11 @@ sudo chown -R 10001:10001 data/virtual-betting data/bookmakers outputs/virtual-b
 
 Then:
 
-1. Build and start only the Telegram bot:
+1. Build and start the Telegram bot:
    ```bash
    docker compose -f experiments/virtual_betting/compose.yaml up -d --build virtual-betting-bot
    ```
-2. Send `/start` to the bot, copy the numeric ID into `.env` as `TELEGRAM_ALLOWED_USER_IDS`, then restart the bot:
-   ```bash
-   docker compose -f experiments/virtual_betting/compose.yaml up -d --force-recreate virtual-betting-bot
-   ```
-3. Start the autonomous experiment:
+2. Start the autonomous experiment:
    ```bash
    docker compose -f experiments/virtual_betting/compose.yaml up -d virtual-betting-worker
    ```
