@@ -6,7 +6,7 @@ A separate Docker worker uses its own SQLite ledger and its own seven-day footba
 
 - Loads the next seven days of football fixtures once from API-Sports into `data/virtual_betting.sqlite3`.
 - About 25 minutes before kickoff, runs the existing Olimpbet, 1xBet and Winline collectors for the configured football league pages.
-- Uses fresh, time-matched 1X2 quotes from whichever bookmakers returned them. One bookmaker is enough for a match; if two or three return valid quotes, all available sources are included.
+- Uses fresh, time-matched 1X2 quotes from whichever bookmakers returned them. One bookmaker is enough for a match; if two or three return valid quotes, all available sources are included. A quote must come from the current collection cycle, not an old saved observation.
 - Removes each available bookmaker's 1X2 margin, averages the normalized probabilities across the sources that worked for that match, and chooses P1 or P2 with the higher probability.
 - If none of the three collectors returns a complete 1X2 market for a match, that match is skipped.
 - Chooses the best available price for that selection.
