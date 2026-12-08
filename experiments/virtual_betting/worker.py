@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from replay import normalize
-from schedule import SCHEMA as SCHEDULE_SCHEMA, refresh_result_date
+from schedule import SCHEMA as SCHEDULE_SCHEMA, load_week, refresh_result_date
 from storage import (
     connect, create_bet, record_skip, pending_bets, settle_bet,
     get_state, set_state, summary,
@@ -320,6 +320,9 @@ def write_report(db: sqlite3.Connection) -> None:
 def main() -> None:
     db = connect()
     db.executescript(SCHEDULE_SCHEMA)
+    if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
+        loaded = load_week(db, utcnow().date(), 7)
+        logging.info("Loaded %s fixtures into independent schedule", loaded)
     prepare_pages()
     started = get_state(db, "experiment_started_utc")
     ends = get_state(db, "experiment_ends_utc")
