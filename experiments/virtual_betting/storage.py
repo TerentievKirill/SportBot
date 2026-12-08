@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS virtual_bets (
 );
 CREATE INDEX IF NOT EXISTS virtual_bets_status_idx ON virtual_bets(status);
 CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS telegram_subscribers (
+    chat_id INTEGER PRIMARY KEY,
+    subscribed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bankroll_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bet_id INTEGER REFERENCES virtual_bets(id),
