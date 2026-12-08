@@ -184,6 +184,11 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     exit_code = collect_odds()
     checked = utcnow().isoformat(timespec="seconds")
     for match in due:
+        if parse_dt(match["kickoff_utc"]) <= utcnow() + timedelta(minutes=5):
+            record_skip(db, match_key=match["match_key"], match_name=f'{match["home"]} — {match["away"]}', kickoff_utc=match["kickoff_utc"], probability=None, reason="collection_finished_too_close_to_kickoff")
+            with db:
+                db.execute("UPDATE experiment_matches SET odds_status='skipped',odds_checked_at=? WHERE fixture_id=?", (utcnow().isoformat(timespec="seconds"), match["fixture_id"]))
+            continue
         quotes = latest_quotes(db, match)
         result = consensus(quotes)
         if result is None:
