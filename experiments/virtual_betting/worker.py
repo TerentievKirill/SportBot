@@ -203,7 +203,11 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     )).fetchall()
     if not due:
         return
-    exit_code, collection_started = collect_odds()
+    try:
+        exit_code, collection_started = collect_odds()
+    except Exception:
+        logging.exception("Single bookmaker collection attempt failed")
+        exit_code, collection_started = -1, utcnow()
     checked = utcnow().isoformat(timespec="seconds")
     for match in due:
         if parse_dt(match["kickoff_utc"]) <= utcnow() + timedelta(minutes=5):
