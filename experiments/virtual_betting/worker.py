@@ -200,7 +200,6 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     """, (
         (now + timedelta(minutes=25)).isoformat(),
         (now + timedelta(minutes=5)).isoformat(),
-        (now - timedelta(minutes=10)).isoformat(),
     )).fetchall()
     if not due:
         return
@@ -215,11 +214,18 @@ def process_due_odds(db: sqlite3.Connection) -> None:
         quotes = latest_quotes(db, match, collection_started)
         result = consensus(quotes)
         if result is None:
+            record_skip(
+                db, match_key=match["match_key"],
+                match_name=f'{match["home"]} — {match["away"]}',
+                kickoff_utc=match["kickoff_utc"], probability=None,
+                reason="no_bookmaker_quotes_available",
+            )
             with db:
                 db.execute(
-                    "UPDATE experiment_matches SET odds_checked_at=?,odds_status='retry' WHERE fixture_id=?",
+                    "UPDATE experiment_matches SET odds_checked_at=?,odds_status='skipped' WHERE fixture_id=?",
                     (checked, match["fixture_id"]),
                 )
+            logging.info("Match %s skipped: no fresh complete 1X2 quotes", match["fixture_id"])
             continue
         probabilities, best = result
         selection = "home" if probabilities["home"] >= probabilities["away"] else "away"
@@ -268,10 +274,10 @@ def process_due_odds(db: sqlite3.Connection) -> None:
             match["fixture_id"], status, probability, stake, exit_code,
         )
 
-    # A match that reached T-5 without at least one fresh bookmaker quote is a skip.
+    # A match that reached T-5 without its single collection attempt is a skip.
     expired = db.execute("""
         SELECT * FROM experiment_matches
-        WHERE odds_status IN ('waiting','retry') AND kickoff_utc <= ?
+        WHERE odds_status='waiting' AND odds_checked_at IS NULL AND kickoff_utc <= ?
     """, ((now + timedelta(minutes=5)).isoformat(),)).fetchall()
     for match in expired:
         record_skip(
