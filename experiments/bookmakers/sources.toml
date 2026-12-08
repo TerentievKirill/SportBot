@@ -1,0 +1,6 @@
+# Live collection is limited to the public prematch pages listed in fixtures/periodic-pages.json.
+# The collector stops on access restrictions; it does not replay blocked requests.
+[sources]
+"olimpbet.kz" = { enabled = true }
+"1xbet.kz" = { enabled = true }
+"winline.kz" = { enabled = true }
