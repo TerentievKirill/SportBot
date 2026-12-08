@@ -286,7 +286,9 @@ def process_due_results(db: sqlite3.Connection) -> None:
         ).fetchone()
         if not bet:
             continue
-        score = f'{match["home_score"]}:{match["away_score"]}'
+        if match["home_score"] is None or match["away_score"] is None:
+            continue
+        score = str(match["home_score"]) + ":" + str(match["away_score"])
         if bet["selection"] == "П1":
             won = match["home_score"] > match["away_score"]
         else:
