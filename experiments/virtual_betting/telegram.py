@@ -36,10 +36,6 @@ class Telegram:
             "chat_id": chat_id, "text": text, "disable_web_page_preview": True,
         })
 
-def allowed_ids() -> set[int]:
-    raw = os.getenv("TELEGRAM_ALLOWED_USER_IDS", "")
-    return {int(value.strip()) for value in raw.split(",") if value.strip().isdigit()}
-
 def notify_bet(chat_id: int, bet: dict, api: Telegram | None = None):
     api = api or Telegram()
     pct = round(float(bet["probability"]) * 100, 1)
