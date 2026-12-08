@@ -288,7 +288,9 @@ def process_due_results(db: sqlite3.Connection) -> None:
         FROM experiment_matches
         WHERE result_status='waiting' AND next_result_check_utc <= ?
     """, (now.isoformat(),)).fetchall()
-    for row in due:
+    for index, row in enumerate(due):
+        if index:
+            time.sleep(2)
         try:
             refreshed = refresh_result_date(db, row["match_day"])
             logging.info("Result refresh %s: %d fixtures", row["match_day"], refreshed)
