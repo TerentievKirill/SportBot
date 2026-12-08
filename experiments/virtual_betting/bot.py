@@ -38,7 +38,6 @@ def main():
             }, timeout=40) or []
             for update in updates:
                 offset = max(offset, int(update["update_id"]) + 1)
-                set_state(db, "telegram_update_offset", str(offset))
                 message = update.get("message") or {}
                 chat = message.get("chat") or {}
                 sender = message.get("from") or {}
@@ -46,6 +45,7 @@ def main():
                 user_id = sender.get("id")
                 raw_text = (message.get("text") or "").strip()
                 if not chat_id or not raw_text.startswith("/"):
+                    set_state(db, "telegram_update_offset", str(offset))
                     continue
                 command = raw_text.split()[0].split("@", 1)[0].lower()
                 allowed = allowed_ids()
@@ -54,9 +54,11 @@ def main():
                         f"SportBot: виртуальный эксперимент. Ваш Telegram ID: {user_id}.\n"
                         "Добавьте этот ID в TELEGRAM_ALLOWED_USER_IDS в .env и перезапустите контейнер."
                     )
+                    set_state(db, "telegram_update_offset", str(offset))
                     continue
                 if not allowed or user_id not in allowed:
                     api.send(chat_id, "Доступ не настроен. Сначала выполните /start и добавьте свой ID в .env.")
+                    set_state(db, "telegram_update_offset", str(offset))
                     continue
                 if command == "/balance":
                     api.call("sendMessage", {
@@ -66,6 +68,7 @@ def main():
                     api.send(chat_id, "Команды:\n/balance — виртуальный баланс\n/help — помощь")
                 else:
                     api.send(chat_id, "Неизвестная команда. Используйте /help.")
+                set_state(db, "telegram_update_offset", str(offset))
         except KeyboardInterrupt:
             raise
         except Exception:
