@@ -399,16 +399,40 @@ def write_report(db: sqlite3.Connection) -> None:
     logging.info("Experiment report written to %s", output)
 
 
+def refresh_schedule_if_due(db: sqlite3.Connection) -> None:
+    """Refresh today's and tomorrow's fixtures once per UTC calendar day."""
+    now = utcnow()
+    today = now.date().isoformat()
+    if get_state(db, "schedule_last_loaded_date") == today:
+        return
+
+    retry_after = get_state(db, "schedule_retry_after_utc")
+    if retry_after and now < parse_dt(retry_after):
+        return
+
+    try:
+        loaded = load_week(db, now.date(), 2)
+    except Exception:
+        retry_at = (utcnow() + timedelta(hours=4)).isoformat(timespec="seconds")
+        set_state(db, "schedule_retry_after_utc", retry_at)
+        logging.exception("Daily schedule refresh failed; retry after %s", retry_at)
+        return
+
+    set_state(db, "schedule_last_loaded_date", today)
+    set_state(db, "schedule_retry_after_utc", "")
+    total = db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0]
+    logging.info(
+        "Daily schedule refresh complete: %s fixtures loaded/updated; %s total",
+        loaded, total,
+    )
+
+
 def main() -> None:
     db = connect()
     global _ACTIVE_DB
     _ACTIVE_DB = db
     db.executescript(SCHEDULE_SCHEMA)
-    if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
-        loaded = load_week(db, utcnow().date(), 7)
-        logging.info("Loaded %s fixtures into independent schedule", loaded)
-    if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
-        raise RuntimeError("No target fixtures loaded; check API_SPORTS_KEY and competition scope")
+    refresh_schedule_if_due(db)
     prepare_pages()
     started = get_state(db, "experiment_started_utc")
     ends = get_state(db, "experiment_ends_utc")
@@ -424,6 +448,7 @@ def main() -> None:
 
     while utcnow() < ends_dt:
         try:
+            refresh_schedule_if_due(db)
             process_due_odds(db)
             process_due_results(db)
         except Exception:
