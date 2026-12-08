@@ -4,7 +4,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import datetime, timezone
 
 from schedule import refresh_result_date
 from storage import (
@@ -114,7 +113,6 @@ def main():
                 offset = max(offset, int(update["update_id"]) + 1)
                 message = update.get("message") or {}
                 chat = message.get("chat") or {}
-                sender = message.get("from") or {}
                 chat_id = chat.get("id")
                 raw_text = (message.get("text") or "").strip()
                 if not chat_id:
