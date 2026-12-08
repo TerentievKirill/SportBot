@@ -12,7 +12,7 @@ services:
       VIRTUAL_BETTING_DB: /app/data/virtual_betting.sqlite3
       TZ: Asia/Almaty
     volumes:
-      - ../../data:/app/data
+      - ../../data/virtual-betting:/app/data
       - ../../outputs/virtual-betting:/app/outputs/virtual-betting
       - ../../data/bookmakers:/app/experiments/bookmakers/data
     working_dir: /app
@@ -30,7 +30,7 @@ services:
       VIRTUAL_BETTING_DB: /app/data/virtual_betting.sqlite3
       TZ: Asia/Almaty
     volumes:
-      - ../../data:/app/data
+      - ../../data/virtual-betting:/app/data
       - ../../outputs/virtual-betting:/app/outputs/virtual-betting
       - ../../outputs/bookmakers:/app/outputs/bookmakers
       - ../../data/bookmakers:/app/experiments/bookmakers/data
