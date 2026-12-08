@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import sqlite3
+import time
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
@@ -123,6 +124,8 @@ def load_week(db: sqlite3.Connection, start: date, days: int = 7) -> int:
     for offset in range(days):
         day = start + timedelta(days=offset)
         payload = api_get({"date": day.isoformat(), "timezone": "UTC"})
+        if offset:
+            time.sleep(2)
         for item in payload.get("response") or []:
             row = parse_fixture(item)
             if not row or row["league_id"] not in allowed:
