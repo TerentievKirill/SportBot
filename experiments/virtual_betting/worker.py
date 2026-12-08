@@ -143,7 +143,9 @@ def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]
 
 
 def consensus(quotes: dict[str, dict]) -> tuple[dict[str, float], dict[str, tuple[float, str]]] | None:
-    if not {"Olimpbet", "1xBet", "Winline"}.issubset(quotes):
+    # One valid bookmaker is enough; average only sources with fresh, matched,
+    # complete 1X2 markets for this exact fixture.
+    if not quotes:
         return None
     totals = {"home": 0.0, "draw": 0.0, "away": 0.0}
     best = {"home": (0.0, ""), "draw": (0.0, ""), "away": (0.0, "")}
@@ -262,7 +264,7 @@ def process_due_odds(db: sqlite3.Connection) -> None:
             match["fixture_id"], status, probability, stake, exit_code,
         )
 
-    # A match that reached T-5 without three fresh bookmaker quotes is a skip.
+    # A match that reached T-5 without at least one fresh bookmaker quote is a skip.
     expired = db.execute("""
         SELECT * FROM experiment_matches
         WHERE odds_status IN ('waiting','retry') AND kickoff_utc <= ?
@@ -272,7 +274,7 @@ def process_due_odds(db: sqlite3.Connection) -> None:
             db, match_key=match["match_key"],
             match_name=f'{match["home"]} — {match["away"]}',
             kickoff_utc=match["kickoff_utc"], probability=None,
-            reason="three_bookmaker_quotes_unavailable",
+            reason="no_bookmaker_quotes_available",
         )
         with db:
             db.execute(
