@@ -75,18 +75,21 @@ def prepare_pages() -> None:
     logging.info("Prepared %d football league pages for bookmaker collection", len(football))
 
 
-def collect_odds() -> int:
+def collect_odds() -> tuple[int, datetime]:
     command = [
         sys.executable, str(ROOT / "experiments/bookmakers/periodic.py"),
         "--pages", str(PAGES_RUNTIME), "--output", str(COLLECTOR_OUTPUT),
     ]
+    started_at = utcnow()
     logging.info("Starting bookmaker collection")
     result = subprocess.run(command, cwd=ROOT, check=False)
     logging.info("Bookmaker collector exit code: %s", result.returncode)
-    return result.returncode
+    return result.returncode, started_at
 
 
-def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]:
+def latest_quotes(
+    db: sqlite3.Connection, match: sqlite3.Row, not_before: datetime
+) -> dict[str, dict]:
     if not BOOKMAKER_DB.exists():
         return {}
     source_names = {"Olimpbet", "1xBet", "Winline"}
@@ -115,7 +118,8 @@ def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]
             continue
         if not same_team(row["home"], match["home"]) or not same_team(row["away"], match["away"]):
             continue
-        if (utcnow() - parse_dt(row["observed_utc"])).total_seconds() > 1800:
+        observed_at = parse_dt(row["observed_utc"])
+        if observed_at < not_before or (utcnow() - observed_at).total_seconds() > 1800:
             continue
         observed_kickoff = row["kickoff_local"] or ""
         if observed_kickoff[:16] != kickoff_key:
@@ -200,7 +204,7 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     )).fetchall()
     if not due:
         return
-    exit_code = collect_odds()
+    exit_code, collection_started = collect_odds()
     checked = utcnow().isoformat(timespec="seconds")
     for match in due:
         if parse_dt(match["kickoff_utc"]) <= utcnow() + timedelta(minutes=5):
@@ -208,7 +212,7 @@ def process_due_odds(db: sqlite3.Connection) -> None:
             with db:
                 db.execute("UPDATE experiment_matches SET odds_status='skipped',odds_checked_at=? WHERE fixture_id=?", (utcnow().isoformat(timespec="seconds"), match["fixture_id"]))
             continue
-        quotes = latest_quotes(db, match)
+        quotes = latest_quotes(db, match, collection_started)
         result = consensus(quotes)
         if result is None:
             with db:
