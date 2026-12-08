@@ -20,7 +20,7 @@ from storage import (
     get_state, set_state, summary,
 )
 from strategy import stake_for_probability
-from telegram import Telegram, allowed_ids, notify_bet, notify_settlement
+from telegram import Telegram, notify_bet, notify_settlement
 
 ROOT = Path("/app")
 PAGES_SOURCE = ROOT / "experiments/bookmakers/fixtures/periodic-pages.json"
@@ -167,26 +167,32 @@ def consensus(quotes: dict[str, dict]) -> tuple[dict[str, float], dict[str, tupl
     return probabilities, best
 
 
+_SUBSCRIBER_DB: sqlite3.Connection | None = None
+
+
 def maybe_notify_bet(db: sqlite3.Connection, bet_id: int) -> None:
-    ids = sorted(allowed_ids())
-    if not ids:
+    chats = [row["chat_id"] for row in db.execute("SELECT chat_id FROM telegram_subscribers")]
+    if not chats:
         return
     row = db.execute("SELECT * FROM virtual_bets WHERE id=?", (bet_id,)).fetchone()
     if row:
-        try:
-            notify_bet(ids[0], dict(row))
-        except Exception:
-            logging.exception("Telegram bet notification failed")
+        for chat_id in chats:
+            try:
+                notify_bet(chat_id, dict(row))
+            except Exception:
+                logging.exception("Telegram bet notification failed for chat %s", chat_id)
+
+
+_ACTIVE_DB: sqlite3.Connection | None = None
 
 
 def maybe_notify_settlement(settlement: dict) -> None:
-    ids = sorted(allowed_ids())
-    if not ids:
-        return
-    try:
-        notify_settlement(ids[0], settlement)
-    except Exception:
-        logging.exception("Telegram settlement notification failed")
+    chats = [row["chat_id"] for row in db.execute("SELECT chat_id FROM telegram_subscribers")]
+    for chat_id in chats:
+        try:
+            notify_settlement(chat_id, settlement)
+        except Exception:
+            logging.exception("Telegram settlement notification failed for chat %s", chat_id)
 
 
 def process_due_odds(db: sqlite3.Connection) -> None:
@@ -396,6 +402,8 @@ def write_report(db: sqlite3.Connection) -> None:
 
 def main() -> None:
     db = connect()
+    global _ACTIVE_DB
+    _ACTIVE_DB = db
     db.executescript(SCHEDULE_SCHEMA)
     if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
         loaded = load_week(db, utcnow().date(), 7)
