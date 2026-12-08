@@ -6,7 +6,7 @@ import os
 import time
 
 from storage import connect, summary, money, get_state, set_state
-from telegram import Telegram, allowed_ids
+from telegram import Telegram
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(message)s")
