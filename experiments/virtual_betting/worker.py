@@ -1,0 +1,350 @@
+"""Autonomous seven-day virtual betting worker."""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from replay import normalize
+from schedule import SCHEMA as SCHEDULE_SCHEMA, refresh_result_date
+from storage import (
+    connect, create_bet, record_skip, pending_bets, settle_bet,
+    get_state, set_state, summary,
+)
+from strategy import stake_for_probability
+from telegram import Telegram, allowed_ids, notify_bet, notify_settlement
+
+ROOT = Path("/app")
+PAGES_SOURCE = ROOT / "experiments/bookmakers/fixtures/periodic-pages.json"
+PAGES_RUNTIME = ROOT / "data/virtual-football-pages.json"
+BOOKMAKER_DB = ROOT / "experiments/bookmakers/data/periodic.sqlite3"
+COLLECTOR_OUTPUT = ROOT / "outputs/bookmakers"
+POLL_SECONDS = 30
+RESULT_FINAL = {"FT", "AET", "PEN"}
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def parse_dt(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def prepare_pages() -> None:
+    pages = json.loads(PAGES_SOURCE.read_text(encoding="utf-8"))
+    football = [
+        url for url in pages
+        if "/line/football-" in url
+        or "/ru/line/football/" in url
+        or "/sport/149/" in url
+    ]
+    if not football:
+        raise RuntimeError("No football bookmaker pages found")
+    PAGES_RUNTIME.parent.mkdir(parents=True, exist_ok=True)
+    PAGES_RUNTIME.write_text(json.dumps(football, ensure_ascii=False, indent=2), encoding="utf-8")
+    logging.info("Prepared %d football league pages for bookmaker collection", len(football))
+
+
+def collect_odds() -> int:
+    command = [
+        sys.executable, str(ROOT / "experiments/bookmakers/periodic.py"),
+        "--pages", str(PAGES_RUNTIME), "--output", str(COLLECTOR_OUTPUT),
+    ]
+    logging.info("Starting bookmaker collection")
+    result = subprocess.run(command, cwd=ROOT, check=False)
+    logging.info("Bookmaker collector exit code: %s", result.returncode)
+    return result.returncode
+
+
+def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]:
+    if not BOOKMAKER_DB.exists():
+        return {}
+    source_names = {"Olimpbet", "1xBet", "Winline"}
+    home_key, away_key = normalize(match["home"]), normalize(match["away"])
+    kickoff_key = match["kickoff_local"][:16]
+    bookmaker_db = sqlite3.connect(BOOKMAKER_DB)
+    bookmaker_db.row_factory = sqlite3.Row
+    try:
+        rows = bookmaker_db.execute("""
+            SELECT o.* FROM observations o
+            JOIN (
+              SELECT source,url,MAX(observed_utc) AS newest
+              FROM observations
+              WHERE sport='Футбол' AND match_status='matched'
+              GROUP BY source,url
+            ) latest
+            ON latest.source=o.source AND latest.url=o.url AND latest.newest=o.observed_utc
+            WHERE o.sport='Футбол' AND o.match_status='matched'
+        """).fetchall()
+    finally:
+        bookmaker_db.close()
+
+    found: dict[str, dict] = {}
+    for row in rows:
+        if row["source"] not in source_names:
+            continue
+        if normalize(row["home"]) != home_key or normalize(row["away"]) != away_key:
+            continue
+        observed_kickoff = row["kickoff_local"] or ""
+        if observed_kickoff[:16] != kickoff_key:
+            continue
+        try:
+            markets = json.loads(row["markets_json"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        odds = {}
+        for item in markets:
+            if item.get("market") == "1x2" and item.get("period") == "regular_time":
+                selection = item.get("selection")
+                try:
+                    price = float(item.get("price"))
+                except (TypeError, ValueError):
+                    continue
+                if selection in {"home", "draw", "away"} and price > 1:
+                    odds[selection] = price
+        if set(odds) == {"home", "draw", "away"}:
+            found[row["source"]] = {
+                "odds": odds, "observed_utc": row["observed_utc"],
+                "event_url": row["event_url"],
+            }
+    return found
+
+
+def consensus(quotes: dict[str, dict]) -> tuple[dict[str, float], dict[str, tuple[float, str]]] | None:
+    if not {"Olimpbet", "1xBet", "Winline"}.issubset(quotes):
+        return None
+    totals = {"home": 0.0, "draw": 0.0, "away": 0.0}
+    best = {"home": (0.0, ""), "draw": (0.0, ""), "away": (0.0, "")}
+    for bookmaker, data in quotes.items():
+        odds = data["odds"]
+        implied = {key: 1.0 / odds[key] for key in totals}
+        margin = sum(implied.values())
+        if margin <= 0:
+            return None
+        for key in totals:
+            totals[key] += implied[key] / margin
+            if odds[key] > best[key][0]:
+                best[key] = (odds[key], bookmaker)
+    probabilities = {key: value / len(quotes) for key, value in totals.items()}
+    return probabilities, best
+
+
+def maybe_notify_bet(db: sqlite3.Connection, bet_id: int) -> None:
+    ids = sorted(allowed_ids())
+    if not ids:
+        return
+    row = db.execute("SELECT * FROM virtual_bets WHERE id=?", (bet_id,)).fetchone()
+    if row:
+        try:
+            notify_bet(ids[0], dict(row))
+        except Exception:
+            logging.exception("Telegram bet notification failed")
+
+
+def maybe_notify_settlement(settlement: dict) -> None:
+    ids = sorted(allowed_ids())
+    if not ids:
+        return
+    try:
+        notify_settlement(ids[0], settlement)
+    except Exception:
+        logging.exception("Telegram settlement notification failed")
+
+
+def process_due_odds(db: sqlite3.Connection) -> None:
+    now = utcnow()
+    due = db.execute("""
+        SELECT * FROM experiment_matches
+        WHERE odds_status IN ('waiting','retry')
+          AND kickoff_utc <= ? AND kickoff_utc > ?
+          AND (odds_checked_at IS NULL OR odds_checked_at <= ?)
+        ORDER BY kickoff_utc
+    """, (
+        (now + timedelta(minutes=25)).isoformat(),
+        (now + timedelta(minutes=5)).isoformat(),
+        (now - timedelta(minutes=10)).isoformat(),
+    )).fetchall()
+    if not due:
+        return
+    exit_code = collect_odds()
+    checked = utcnow().isoformat(timespec="seconds")
+    for match in due:
+        quotes = latest_quotes(db, match)
+        result = consensus(quotes)
+        if result is None:
+            with db:
+                db.execute(
+                    "UPDATE experiment_matches SET odds_checked_at=?,odds_status='retry' WHERE fixture_id=?",
+                    (checked, match["fixture_id"]),
+                )
+            continue
+        probabilities, best = result
+        selection = "home" if probabilities["home"] >= probabilities["away"] else "away"
+        probability = probabilities[selection]
+        odds, bookmaker = best[selection]
+        stake = stake_for_probability(probability)
+        quote_dump = [
+            {"bookmaker": name, "odds": value["odds"], "observed_utc": value["observed_utc"]}
+            for name, value in quotes.items()
+        ]
+        if stake <= 0:
+            record_skip(
+                db, match_key=match["match_key"],
+                match_name=f'{match["home"]} — {match["away"]}',
+                kickoff_utc=match["kickoff_utc"], probability=probability,
+                reason="probability_below_50_percent", quotes=quote_dump,
+            )
+            status = "skipped"
+        else:
+            bet_id = create_bet(
+                db, match_key=match["match_key"],
+                match_name=f'{match["home"]} — {match["away"]}',
+                kickoff_utc=match["kickoff_utc"],
+                selection="П1" if selection == "home" else "П2",
+                probability=probability, odds=odds, bookmaker=bookmaker,
+                stake=stake, quotes=quote_dump,
+            )
+            if bet_id is None:
+                record_skip(
+                    db, match_key=match["match_key"],
+                    match_name=f'{match["home"]} — {match["away"]}',
+                    kickoff_utc=match["kickoff_utc"], probability=probability,
+                    reason="insufficient_balance_or_duplicate", quotes=quote_dump,
+                )
+                status = "skipped"
+            else:
+                maybe_notify_bet(db, bet_id)
+                status = "bet_placed"
+        with db:
+            db.execute(
+                "UPDATE experiment_matches SET odds_checked_at=?,odds_status=? WHERE fixture_id=?",
+                (checked, status, match["fixture_id"]),
+            )
+        logging.info(
+            "Match %s: %s p=%.3f stake=%s collector_exit=%s",
+            match["fixture_id"], status, probability, stake, exit_code,
+        )
+
+    # A match that reached T-5 without three fresh bookmaker quotes is a skip.
+    expired = db.execute("""
+        SELECT * FROM experiment_matches
+        WHERE odds_status IN ('waiting','retry') AND kickoff_utc <= ?
+          AND kickoff_utc > ?
+    """, (now.isoformat(), (now - timedelta(minutes=5)).isoformat())).fetchall()
+    for match in expired:
+        record_skip(
+            db, match_key=match["match_key"],
+            match_name=f'{match["home"]} — {match["away"]}',
+            kickoff_utc=match["kickoff_utc"], probability=None,
+            reason="three_bookmaker_quotes_unavailable",
+        )
+        with db:
+            db.execute(
+                "UPDATE experiment_matches SET odds_status='skipped',odds_checked_at=? WHERE fixture_id=?",
+                (now.isoformat(timespec="seconds"), match["fixture_id"]),
+            )
+
+
+def process_due_results(db: sqlite3.Connection) -> None:
+    now = utcnow()
+    due = db.execute("""
+        SELECT DISTINCT substr(kickoff_utc,1,10) AS match_day
+        FROM experiment_matches
+        WHERE result_status='waiting' AND next_result_check_utc <= ?
+    """, (now.isoformat(),)).fetchall()
+    for row in due:
+        try:
+            refreshed = refresh_result_date(db, row["match_day"])
+            logging.info("Result refresh %s: %d fixtures", row["match_day"], refreshed)
+        except Exception:
+            logging.exception("Result refresh failed for %s", row["match_day"])
+            continue
+
+    for match in db.execute("""
+        SELECT * FROM experiment_matches WHERE result_status='finished'
+    """).fetchall():
+        bet = db.execute(
+            "SELECT * FROM virtual_bets WHERE match_key=? AND status='pending'",
+            (match["match_key"],),
+        ).fetchone()
+        if not bet:
+            continue
+        score = f'{match["home_score"]}:{match["away_score"]}'
+        if bet["selection"] == "П1":
+            won = match["home_score"] > match["away_score"]
+        else:
+            won = match["away_score"] > match["home_score"]
+        settlement = settle_bet(db, bet["id"], won=won, result=score)
+        if settlement:
+            maybe_notify_settlement(settlement)
+            logging.info("Settled bet %s: %s %s", bet["id"], "won" if won else "lost", score)
+
+
+def write_report(db: sqlite3.Connection) -> None:
+    output = ROOT / "outputs/virtual-betting"
+    output.mkdir(parents=True, exist_ok=True)
+    rows = db.execute("SELECT * FROM virtual_bets ORDER BY id").fetchall()
+    csv_path = output / "virtual-bets.csv"
+    if rows:
+        with csv_path.open("w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(file, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows([dict(row) for row in rows])
+    data = summary(db)
+    data["matches"] = db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0]
+    data["finished_matches"] = db.execute(
+        "SELECT COUNT(*) FROM experiment_matches WHERE result_status='finished'"
+    ).fetchone()[0]
+    data["pending_matches"] = db.execute(
+        "SELECT COUNT(*) FROM experiment_matches WHERE result_status='waiting'"
+    ).fetchone()[0]
+    (output / "report.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    logging.info("Experiment report written to %s", output)
+
+
+def main() -> None:
+    db = connect()
+    db.executescript(SCHEDULE_SCHEMA)
+    prepare_pages()
+    started = get_state(db, "experiment_started_utc")
+    ends = get_state(db, "experiment_ends_utc")
+    if not started:
+        started_dt = utcnow()
+        ends_dt = started_dt + timedelta(days=7)
+        set_state(db, "experiment_started_utc", started_dt.isoformat(timespec="seconds"))
+        set_state(db, "experiment_ends_utc", ends_dt.isoformat(timespec="seconds"))
+        logging.info("Seven-day experiment started; ends at %s", ends_dt.isoformat())
+    else:
+        ends_dt = parse_dt(ends)
+        logging.info("Resuming experiment; ends at %s", ends_dt.isoformat())
+
+    while utcnow() < ends_dt:
+        try:
+            process_due_odds(db)
+            process_due_results(db)
+        except Exception:
+            logging.exception("Worker cycle failed; will retry")
+        time.sleep(POLL_SECONDS)
+
+    write_report(db)
+    set_state(db, "experiment_finished", utcnow().isoformat(timespec="seconds"))
+    logging.info("Seven-day experiment finished")
+
+
+if __name__ == "__main__":
+    main()
