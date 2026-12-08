@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS virtual_bets (
     settled_at TEXT
 );
 CREATE INDEX IF NOT EXISTS virtual_bets_status_idx ON virtual_bets(status);
+CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bankroll_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bet_id INTEGER REFERENCES virtual_bets(id),
@@ -83,7 +84,7 @@ def summary(db: sqlite3.Connection) -> dict:
           SUM(status='won') AS won,
           SUM(status='lost') AS lost,
           SUM(status='skipped') AS skipped,
-          COALESCE(SUM(CASE WHEN status='won' THEN profit ELSE 0 END),0) AS net_profit
+          COALESCE(SUM(CASE WHEN status IN ('won','lost') THEN profit ELSE 0 END),0) AS net_profit
         FROM virtual_bets
     """).fetchone()
     return {
@@ -168,3 +169,13 @@ def pending_bets(db: sqlite3.Connection) -> list[dict]:
     return [dict(row) for row in db.execute(
         "SELECT * FROM virtual_bets WHERE status='pending' ORDER BY kickoff_utc"
     )]
+
+
+def get_state(db: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+    row = db.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_state(db: sqlite3.Connection, key: str, value: str) -> None:
+    with db:
+        db.execute("INSERT INTO app_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
