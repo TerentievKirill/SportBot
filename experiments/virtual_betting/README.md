@@ -5,7 +5,7 @@ A separate Docker worker uses its own SQLite ledger and its own seven-day footba
 ## What it does
 
 - Loads the next seven days of football fixtures once from API-Sports into `data/virtual_betting.sqlite3`.
-- Makes one bookmaker collection pass when scheduled matches enter the T-25 window. The current collector visits the configured football league pages once; the worker then keeps only rows matching the exact fixture and kickoff. It does not retry missing quotes or repeat bookmaker scans.
+- At T-25, the worker makes one collection pass over the configured football league pages, then accepts only fresh quotes matching the exact fixture and kickoff. No bookmaker retry or recurring scan. The 60-second worker sleep only checks the local schedule; it does not contact bookmakers or sports APIs.
 - Uses fresh, time-matched 1X2 quotes from whichever bookmakers returned them. One bookmaker is enough for a match; if two or three return valid quotes, all available sources are included. A quote must come from the current collection cycle, not an old saved observation.
 - Removes each available bookmaker's 1X2 margin, averages the normalized probabilities across the sources that worked for that match, and chooses P1 or P2 with the higher probability.
 - If the collection attempt returns no complete fresh 1X2 market for a match, that match is skipped immediately.
