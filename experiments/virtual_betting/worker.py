@@ -310,6 +310,36 @@ def write_report(db: sqlite3.Connection) -> None:
             writer.writeheader()
             writer.writerows([dict(row) for row in rows])
     data = summary(db)
+    closed = db.execute("SELECT stake,odds,profit,status FROM virtual_bets WHERE status IN ('won','lost')").fetchall()
+    total_staked = sum(row["stake"] for row in closed)
+    wins = sum(row["status"] == "won" for row in closed)
+    data["total_bets"] = len(closed)
+    data["total_staked"] = total_staked
+    data["roi_percent"] = round(data["net_profit"] / total_staked * 100, 2) if total_staked else 0.0
+    data["win_rate_percent"] = round(wins / len(closed) * 100, 2) if closed else 0.0
+    data["average_odds"] = round(sum(row["odds"] for row in closed if row["odds"]) / len(closed), 3) if closed else None
+    history = db.execute("SELECT balance_after FROM bankroll_history ORDER BY id").fetchall()
+    peak = data["initial"]
+    max_drawdown = 0
+    for point in history:
+        peak = max(peak, point["balance_after"])
+        max_drawdown = max(max_drawdown, peak - point["balance_after"])
+    data["max_drawdown"] = max_drawdown
+    data["skips_by_reason"] = {
+        row["reason"] or "unspecified": row["count"]
+        for row in db.execute("SELECT reason,COUNT(*) AS count FROM virtual_bets WHERE status='skipped' GROUP BY reason")
+    }
+    data["by_league"] = [
+        dict(row) for row in db.execute("""
+            SELECT COALESCE(m.league_name,'Unknown') AS league,
+                   COUNT(*) AS bets,
+                   SUM(CASE WHEN b.status='won' THEN 1 ELSE 0 END) AS wins,
+                   SUM(CASE WHEN b.status='lost' THEN 1 ELSE 0 END) AS losses,
+                   SUM(b.profit) AS profit
+            FROM virtual_bets b LEFT JOIN experiment_matches m ON m.match_key=b.match_key
+            WHERE b.status IN ('won','lost') GROUP BY m.league_name ORDER BY bets DESC
+        """)
+    ]
     data["matches"] = db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0]
     data["finished_matches"] = db.execute(
         "SELECT COUNT(*) FROM experiment_matches WHERE result_status='finished'"
