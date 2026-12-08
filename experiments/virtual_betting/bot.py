@@ -11,6 +11,7 @@ from telegram import Telegram, allowed_ids
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(message)s")
 
+
 def render_balance(db) -> str:
     data = summary(db)
     return (
@@ -22,6 +23,7 @@ def render_balance(db) -> str:
         f"Пропущено: {data['skipped']}\n"
         f"Чистый результат закрытых ставок: {money(data['net_profit'])}"
     )
+
 
 def main():
     api = Telegram()
@@ -41,11 +43,12 @@ def main():
                 sender = message.get("from") or {}
                 chat_id = chat.get("id")
                 user_id = sender.get("id")
-                text = (message.get("text") or "").strip().split()[0].lower()
-                if not chat_id or not text.startswith("/"):
+                raw_text = (message.get("text") or "").strip()
+                if not chat_id or not raw_text.startswith("/"):
                     continue
+                command = raw_text.split()[0].split("@", 1)[0].lower()
                 allowed = allowed_ids()
-                if text == "/start":
+                if command == "/start":
                     api.send(chat_id,
                         f"SportBot: виртуальный эксперимент. Ваш Telegram ID: {user_id}.\n"
                         "Добавьте этот ID в TELEGRAM_ALLOWED_USER_IDS в .env и перезапустите контейнер."
@@ -54,11 +57,11 @@ def main():
                 if not allowed or user_id not in allowed:
                     api.send(chat_id, "Доступ не настроен. Сначала выполните /start и добавьте свой ID в .env.")
                     continue
-                if text in ("/balance", "/balance@"):
+                if command == "/balance":
                     api.call("sendMessage", {
                         "chat_id": chat_id, "text": render_balance(db), "parse_mode": "HTML",
                     })
-                elif text in ("/help", "/start"):
+                elif command == "/help":
                     api.send(chat_id, "Команды:\n/balance — виртуальный баланс\n/help — помощь")
                 else:
                     api.send(chat_id, "Неизвестная команда. Используйте /help.")
@@ -67,6 +70,7 @@ def main():
         except Exception:
             logging.exception("Telegram polling failed")
             time.sleep(5)
+
 
 if __name__ == "__main__":
     main()
