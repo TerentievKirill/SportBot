@@ -8,6 +8,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from difflib import SequenceMatcher
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,22 @@ def utcnow() -> datetime:
 
 def parse_dt(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+CYRILLIC_TO_LATIN = str.maketrans({
+    "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e","ж":"zh",
+    "з":"z","и":"i","й":"y","к":"k","л":"l","м":"m","н":"n","о":"o",
+    "п":"p","р":"r","с":"s","т":"t","у":"u","ф":"f","х":"h","ц":"ts",
+    "ч":"ch","ш":"sh","щ":"shch","ъ":"","ы":"y","ь":"","э":"e","ю":"yu","я":"ya",
+})
+
+
+def comparable_name(value: str) -> str:
+    return normalize(value).translate(CYRILLIC_TO_LATIN)
+
+
+def same_team(left: str, right: str) -> bool:
+    a, b = comparable_name(left), comparable_name(right)
+    return a == b or SequenceMatcher(None, a, b).ratio() >= 0.76
 
 
 def prepare_pages() -> None:
@@ -96,7 +113,7 @@ def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]
     for row in rows:
         if row["source"] not in source_names:
             continue
-        if normalize(row["home"]) != home_key or normalize(row["away"]) != away_key:
+        if not same_team(row["home"], match["home"]) or not same_team(row["away"], match["away"]):
             continue
         if (utcnow() - parse_dt(row["observed_utc"])).total_seconds() > 1800:
             continue
