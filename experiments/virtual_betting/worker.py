@@ -98,6 +98,8 @@ def latest_quotes(db: sqlite3.Connection, match: sqlite3.Row) -> dict[str, dict]
             continue
         if normalize(row["home"]) != home_key or normalize(row["away"]) != away_key:
             continue
+        if (utcnow() - parse_dt(row["observed_utc"])).total_seconds() > 1800:
+            continue
         observed_kickoff = row["kickoff_local"] or ""
         if observed_kickoff[:16] != kickoff_key:
             continue
