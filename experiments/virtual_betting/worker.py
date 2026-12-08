@@ -167,9 +167,6 @@ def consensus(quotes: dict[str, dict]) -> tuple[dict[str, float], dict[str, tupl
     return probabilities, best
 
 
-_SUBSCRIBER_DB: sqlite3.Connection | None = None
-
-
 def maybe_notify_bet(db: sqlite3.Connection, bet_id: int) -> None:
     chats = [row["chat_id"] for row in db.execute("SELECT chat_id FROM telegram_subscribers")]
     if not chats:
@@ -187,7 +184,9 @@ _ACTIVE_DB: sqlite3.Connection | None = None
 
 
 def maybe_notify_settlement(settlement: dict) -> None:
-    chats = [row["chat_id"] for row in db.execute("SELECT chat_id FROM telegram_subscribers")]
+    if _ACTIVE_DB is None:
+        return
+    chats = [row["chat_id"] for row in _ACTIVE_DB.execute("SELECT chat_id FROM telegram_subscribers")]
     for chat_id in chats:
         try:
             notify_settlement(chat_id, settlement)
