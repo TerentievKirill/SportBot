@@ -28,7 +28,14 @@ The existing collector source configuration is in `experiments/bookmakers/source
 
 ## Start
 
-From the repository root:
+From the repository root, prepare persistent directories for the non-root container user:
+
+```bash
+mkdir -p data/virtual-betting data/bookmakers outputs/virtual-betting outputs/bookmakers
+sudo chown -R 10001:10001 data/virtual-betting data/bookmakers outputs/virtual-betting outputs/bookmakers
+```
+
+Then:
 
 1. Build and start only the Telegram bot:
    ```bash
