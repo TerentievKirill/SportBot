@@ -324,6 +324,8 @@ def main() -> None:
     if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
         loaded = load_week(db, utcnow().date(), 7)
         logging.info("Loaded %s fixtures into independent schedule", loaded)
+    if db.execute("SELECT COUNT(*) FROM experiment_matches").fetchone()[0] == 0:
+        raise RuntimeError("No target fixtures loaded; check API_SPORTS_KEY and competition scope")
     prepare_pages()
     started = get_state(db, "experiment_started_utc")
     ends = get_state(db, "experiment_ends_utc")
