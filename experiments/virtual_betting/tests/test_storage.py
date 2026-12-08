@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from storage import connect, create_bet, record_skip, settle_bet, summary
+from storage import connect, create_bet, record_skip, settle_bet, summary, get_state, set_state
 
 
 class VirtualLedgerTests(unittest.TestCase):
@@ -43,11 +43,17 @@ class VirtualLedgerTests(unittest.TestCase):
         settled = settle_bet(self.db, bet_id, won=False, result="1:1")
         self.assertEqual(settled["profit"], -1500)
         self.assertEqual(summary(self.db)["balance"], 98500)
+        self.assertEqual(summary(self.db)["net_profit"], -1500)
         self.assertTrue(record_skip(
             self.db, match_key="match-3", match_name="C — D",
             kickoff_utc=None, probability=0.49, reason="probability_below_threshold",
         ))
         self.assertEqual(summary(self.db)["skipped"], 1)
+
+    def test_persistent_app_state(self):
+        set_state(self.db, "telegram_update_offset", "123")
+        self.assertEqual(get_state(self.db, "telegram_update_offset"), "123")
+        self.assertEqual(get_state(self.db, "missing", "fallback"), "fallback")
 
 
 if __name__ == "__main__":
