@@ -168,6 +168,8 @@ def refresh_result_date(db: sqlite3.Connection, day: str) -> int:
     for item in rows:
         row = by_id.get(item["fixture_id"])
         if not row:
+            with db:
+                db.execute("UPDATE experiment_matches SET result_checked_at=?,next_result_check_utc=? WHERE fixture_id=?", (now.isoformat(timespec="seconds"), (now + timedelta(hours=4)).isoformat(timespec="seconds"), item["fixture_id"]))
             continue
         finished = row["status"] in {"FT", "AET", "PEN"}
         next_check = None if finished else (now + timedelta(hours=4)).isoformat(timespec="seconds")
