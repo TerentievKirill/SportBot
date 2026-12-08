@@ -36,5 +36,5 @@ services:
       - ../../data/bookmakers:/app/experiments/bookmakers/data
     working_dir: /app
     init: true
-    restart: unless-stopped
+    restart: on-failure
     stop_grace_period: 60s
