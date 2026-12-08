@@ -1,6 +1,7 @@
 # Live collection is limited to the public prematch pages listed in fixtures/periodic-pages.json.
-# The collector stops on access restrictions; it does not replay blocked requests.
+# Olimpbet is currently the only enabled source: it completed collection in ~5 minutes.
+# 1xBet returned HTTP 403; Winline collection took ~42 minutes in the last run.
 [sources]
 "olimpbet.kz" = { enabled = true }
-"1xbet.kz" = { enabled = true }
-"winline.kz" = { enabled = true }
+"1xbet.kz" = { enabled = false }
+"winline.kz" = { enabled = false }
