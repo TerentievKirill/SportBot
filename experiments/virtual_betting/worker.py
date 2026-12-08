@@ -272,6 +272,9 @@ def process_due_results(db: sqlite3.Connection) -> None:
             logging.info("Result refresh %s: %d fixtures", row["match_day"], refreshed)
         except Exception:
             logging.exception("Result refresh failed for %s", row["match_day"])
+            retry_at = (utcnow() + timedelta(minutes=15)).isoformat(timespec="seconds")
+            with db:
+                db.execute("UPDATE experiment_matches SET next_result_check_utc=? WHERE substr(kickoff_utc,1,10)=? AND result_status='waiting'", (retry_at, row["match_day"]))
             continue
 
     for match in db.execute("""
