@@ -244,8 +244,7 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     expired = db.execute("""
         SELECT * FROM experiment_matches
         WHERE odds_status IN ('waiting','retry') AND kickoff_utc <= ?
-          AND kickoff_utc > ?
-    """, (now.isoformat(), (now - timedelta(minutes=5)).isoformat())).fetchall()
+    """, ((now + timedelta(minutes=5)).isoformat(),)).fetchall()
     for match in expired:
         record_skip(
             db, match_key=match["match_key"],
