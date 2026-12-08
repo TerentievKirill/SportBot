@@ -193,9 +193,9 @@ def process_due_odds(db: sqlite3.Connection) -> None:
     now = utcnow()
     due = db.execute("""
         SELECT * FROM experiment_matches
-        WHERE odds_status IN ('waiting','retry')
+        WHERE odds_status='waiting'
+          AND odds_checked_at IS NULL
           AND kickoff_utc <= ? AND kickoff_utc > ?
-          AND (odds_checked_at IS NULL OR odds_checked_at <= ?)
         ORDER BY kickoff_utc
     """, (
         (now + timedelta(minutes=25)).isoformat(),
