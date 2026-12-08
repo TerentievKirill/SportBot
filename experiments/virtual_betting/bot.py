@@ -48,19 +48,14 @@ def main():
                     set_state(db, "telegram_update_offset", str(offset))
                     continue
                 command = raw_text.split()[0].split("@", 1)[0].lower()
-                allowed = allowed_ids()
                 if command == "/start":
-                    api.send(chat_id,
-                        f"SportBot: виртуальный эксперимент. Ваш Telegram ID: {user_id}.\n"
-                        "Добавьте этот ID в TELEGRAM_ALLOWED_USER_IDS в .env и перезапустите контейнер."
-                    )
-                    set_state(db, "telegram_update_offset", str(offset))
-                    continue
-                if not allowed or user_id not in allowed:
-                    api.send(chat_id, "Доступ не настроен. Сначала выполните /start и добавьте свой ID в .env.")
-                    set_state(db, "telegram_update_offset", str(offset))
-                    continue
-                if command == "/balance":
+                    with db:
+                        db.execute(
+                            "INSERT OR IGNORE INTO telegram_subscribers(chat_id,subscribed_at) VALUES(?,?)",
+                            (chat_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
+                        )
+                    api.send(chat_id, "SportBot: виртуальный эксперимент. Бот открыт для всех. Вы подписаны на уведомления о ставках и результатах.")
+                elif command == "/balance":
                     api.call("sendMessage", {
                         "chat_id": chat_id, "text": render_balance(db), "parse_mode": "HTML",
                     })
