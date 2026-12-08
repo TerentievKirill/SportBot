@@ -5,7 +5,7 @@ import logging
 import os
 import time
 
-from storage import connect, summary, money
+from storage import connect, summary, money, get_state, set_state
 from telegram import Telegram, allowed_ids
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -28,7 +28,7 @@ def render_balance(db) -> str:
 def main():
     api = Telegram()
     db = connect()
-    offset = 0
+    offset = int(get_state(db, "telegram_update_offset", "0"))
     logging.info("Virtual betting Telegram bot started")
     while True:
         try:
@@ -38,6 +38,7 @@ def main():
             }, timeout=40) or []
             for update in updates:
                 offset = max(offset, int(update["update_id"]) + 1)
+                set_state(db, "telegram_update_offset", str(offset))
                 message = update.get("message") or {}
                 chat = message.get("chat") or {}
                 sender = message.get("from") or {}
