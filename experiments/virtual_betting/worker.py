@@ -328,11 +328,11 @@ def write_report(db: sqlite3.Connection) -> None:
     output.mkdir(parents=True, exist_ok=True)
     rows = db.execute("SELECT * FROM virtual_bets ORDER BY id").fetchall()
     csv_path = output / "virtual-bets.csv"
-    if rows:
-        with csv_path.open("w", newline="", encoding="utf-8-sig") as file:
-            writer = csv.DictWriter(file, fieldnames=rows[0].keys())
-            writer.writeheader()
-            writer.writerows([dict(row) for row in rows])
+    fields = list(rows[0].keys()) if rows else ["id","match_key","match_name","kickoff_utc","selection","probability","odds","bookmaker","stake","status","result","profit","reason","quotes_json","created_at","settled_at"]
+    with csv_path.open("w", newline="", encoding="utf-8-sig") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows([dict(row) for row in rows])
     data = summary(db)
     closed = db.execute("SELECT stake,odds,profit,status FROM virtual_bets WHERE status IN ('won','lost')").fetchall()
     total_staked = sum(row["stake"] for row in closed)
