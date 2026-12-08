@@ -27,7 +27,7 @@ PAGES_SOURCE = ROOT / "experiments/bookmakers/fixtures/periodic-pages.json"
 PAGES_RUNTIME = ROOT / "data/virtual-football-pages.json"
 BOOKMAKER_DB = ROOT / "experiments/bookmakers/data/periodic.sqlite3"
 COLLECTOR_OUTPUT = ROOT / "outputs/bookmakers"
-POLL_SECONDS = 30
+POLL_SECONDS = 60
 RESULT_FINAL = {"FT", "AET", "PEN"}
 
 logging.basicConfig(
