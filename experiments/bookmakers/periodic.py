@@ -241,7 +241,7 @@ def log_page(run_id, source, url, entry):
         run_id, source, status, len(entry.get("rows", [])), entry.get("elapsed_seconds"),
         entry.get("error"), url,
     )
-    for key in ("access_response", "retry_access_response", "diagnostic", "background_warnings"):
+    for key in ("access_response", "diagnostic", "background_warnings"):
         if key in entry:
             logging.warning("page detail run=%s source=%s url=%s %s=%s", run_id, source, url, key, entry[key])
 
@@ -266,15 +266,15 @@ def collect_source(host, urls, directory, headed):
                         try:
                             collect(page, url, 15000, 1200, entry)
                         except PermissionError as exc:
-                        terminal_status = "access_restricted"
-                        entry.update(status=terminal_status, error=str(exc))
-                        try:
-                            page.screenshot(
-                                path=directory / f"access-restricted-{host}.png", timeout=3000
-                            )
-                        except Error:
-                            logging.warning("%s access screenshot unavailable", host)
-                        break
+                            terminal_status = "access_restricted"
+                            entry.update(status=terminal_status, error=str(exc))
+                            try:
+                                page.screenshot(
+                                    path=directory / f"access-restricted-{host}.png", timeout=3000
+                                )
+                            except Error:
+                                logging.warning("%s access screenshot unavailable", host)
+                            break
                     except Error as exc:
                         entry.update(status="browser_error", error=type(exc).__name__)
                     finally:
@@ -378,7 +378,6 @@ def cycle(db, args, queue, statuses, host=None):
                                "error": p.get("error"),
                                "diagnostic": p.get("diagnostic"),
                                "access_response": p.get("access_response"),
-                               "retry_access_response": p.get("retry_access_response"),
                                "background_warnings": p.get("background_warnings", []),
                                } for u,p in pages.items()}
         report["markets_by_sport"] = {
