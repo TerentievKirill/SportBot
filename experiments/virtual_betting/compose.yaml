@@ -5,6 +5,7 @@ services:
       dockerfile: experiments/virtual_betting/Dockerfile
     image: sportbot-virtual-betting:local
     container_name: sportbot-virtual-betting-bot
+    command: ["python", "/app/experiments/virtual_betting/bot.py"]
     env_file:
       - ../../.env
     environment:
@@ -12,8 +13,28 @@ services:
       TZ: Asia/Almaty
     volumes:
       - ../../data:/app/data
-      - ../../outputs/virtual-betting:/app/outputs
+      - ../../outputs/virtual-betting:/app/outputs/virtual-betting
+      - ../../data/bookmakers:/app/experiments/bookmakers/data
     working_dir: /app
     init: true
     restart: unless-stopped
     stop_grace_period: 30s
+
+  virtual-betting-worker:
+    image: sportbot-virtual-betting:local
+    container_name: sportbot-virtual-betting-worker
+    command: ["python", "/app/experiments/virtual_betting/worker.py"]
+    env_file:
+      - ../../.env
+    environment:
+      VIRTUAL_BETTING_DB: /app/data/virtual_betting.sqlite3
+      TZ: Asia/Almaty
+    volumes:
+      - ../../data:/app/data
+      - ../../outputs/virtual-betting:/app/outputs/virtual-betting
+      - ../../outputs/bookmakers:/app/outputs/bookmakers
+      - ../../data/bookmakers:/app/experiments/bookmakers/data
+    working_dir: /app
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
